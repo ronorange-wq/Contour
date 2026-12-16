@@ -1,0 +1,43 @@
+name: macOS arm64
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+      - name: Build
+        run: cmake --build build-mac --parallel 3
+      - name: Test
+        run: ctest --test-dir build-mac --output-on-failure
+      - name: Sign ad hoc and check architecture
+        run: |
+          cd build-mac/ContourDrumGate_artefacts/Release
+          for b in "VST3/Contour Drum Gate.vst3" "AU/Contour Drum Gate.component"; do
+            codesign --force --deep --sign - "$b" && codesign --verify --deep "$b"
+            test "$(lipo -archs "$b/Contents/MacOS/Contour Drum Gate")" = arm64
+          done
+      - name: Validate the Audio Unit
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build-mac/ContourDrumGate_artefacts/Release/AU/Contour Drum Gate.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Cdg1 Cntr
+      - name: Make the installer
+        run: packaging/make-pkg.sh build-mac/ContourDrumGate_artefacts/Release out/Contour-Drum-Gate-1.0.0.pkg
+      - name: Install it and check the result
+        run: |
+          rm -rf "$HOME/Library/Audio/Plug-Ins/Components/Contour Drum Gate.component"
+          sudo installer -pkg out/Contour-Drum-Gate-1.0.0.pkg -target /
+          codesign --verify --deep "/Library/Audio/Plug-Ins/VST3/Contour Drum Gate.vst3"
+          codesign --verify --deep "/Library/Audio/Plug-Ins/Components/Contour Drum Gate.component"
+          build-mac/contour_vst3_tests "/Library/Audio/Plug-Ins/VST3/Contour Drum Gate.vst3/Contents/MacOS/Contour Drum Gate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Contour-Drum-Gate-installer
+          path: out/Contour-Drum-Gate-1.0.0.pkg
+          if-no-files-found: error
