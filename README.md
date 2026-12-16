@@ -2,7 +2,7 @@
 
 Triggered drum gate with two drawn one-shot envelopes: mint shapes broadband gain, orange shapes the cut of one dynamic high shelf. Eight scenes per bank, with sample-clocked morphing. VST3 first, Audio Unit second, Apple Silicon (arm64), macOS 12 or later.
 
-The archive holds source code. The Mac binary is compiled on your Mac because Apple's SDK is not available on the Linux machine this was developed on.
+The installer is made by `.github/workflows/macos.yml`: open the latest green run under Actions and download `Contour-Drum-Gate-installer`. It installs to `/Library/Audio/Plug-Ins` and replaces an earlier copy of Contour there.
 
 ## התקנה מהירה (Mac Studio M3)
 
@@ -23,7 +23,7 @@ Double-clicking `Build Contour.command` may be blocked by Gatekeeper for downloa
 Output: `build-mac/ContourDrumGate_artefacts/Release/VST3/Contour Drum Gate.vst3` and `.../AU/Contour Drum Gate.component`.
 Install targets: `~/Library/Audio/Plug-Ins/VST3` and `~/Library/Audio/Plug-Ins/Components`. The build never installs anything, and the script never overwrites an installed copy. The bundles are ad-hoc signed for this Mac, not notarised.
 
-No Mac toolchain at hand: push the folder to a GitHub repository of your own; `.github/workflows/macos.yml` builds on an arm64 Mac runner, runs the tests and `auval`, and uploads a zip.
+No Mac toolchain at hand: push the folder to a GitHub repository of your own; `.github/workflows/macos.yml` builds on an arm64 Mac runner, runs the tests and `auval`, and uploads the installer.
 
 ## Ableton Live test steps
 

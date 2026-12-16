@@ -2,7 +2,7 @@
 
 Environment: Linux x86-64, JUCE 9.0.7. GCC 13 Release build of the plug-in, plus a clang 18 / libc++ build of the engine and plug-in test programs with address and undefined-behaviour sanitizers. Generated audio only.
 
-**No macOS binary has been compiled or run. Nothing has been tested in Ableton Live or any other DAW.**
+**macOS (GitHub runner macos-15, arm64, run 49744833267): the Release build compiled, all three test programs passed, `auval` passed, and the .pkg installed and its VST3 passed the built-binary tests again. Nothing has been tested in Ableton Live or any other DAW.**
 
 ## Passed (automated, rerun with `ctest`)
 
@@ -30,7 +30,7 @@ CPU on the build machine (two shared cores, stereo, 48 kHz, engine only): Off 0.
 
 ## Not tested
 
-- macOS compilation, the Audio Unit, `auval`, code signing, the build script and the CI workflow (the script was only syntax-checked)
+- `Build Contour.command` (only syntax-checked), and opening the installer on a Mac with Gatekeeper active. The package is not signed or notarised by Apple
 - Ableton Live: compensation, sidechain routing, slot automation, real-time against exported prints, saving and reopening a set
 - pluginval: a run was attempted, blocked by this workspace's permission system, and not repeated
 - Real drum recordings. False triggers and missed soft hits are unknown; detector defaults are starting points
