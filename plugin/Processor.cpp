@@ -23,7 +23,7 @@ const std::vector<NoteValue>& noteValues()
 
 namespace
 {
-constexpr int kStateVersion = 1, kBankVersion = 1;
+constexpr int kStateVersion = 2, kBankVersion = 2;
 const char* const sceneIds[] { "threshold", "range", "shelf_freq", "shelf_range", "shelf_on", "hp_freq", "hp_slope", "lp_freq", "lp_slope", "hysteresis", "lockout", "release" };
 const char* const sceneNames[] { "Threshold", "Gate Range", "Shelf Freq", "Shelf Range", "Shelf On", "Key HP", "Key HP Slope", "Key LP", "Key LP Slope", "Hysteresis", "Lockout", "Detector Release" };
 
@@ -66,7 +66,7 @@ juce::StringArray divisionNames()
 
 juce::ValueTree curveToTree (const Curve& c, const juce::Identifier& type)
 {
-    juce::ValueTree t (type);
+    juce::ValueTree t (type); if (c.lead != 0.0f) t.setProperty ("lead", (double) c.lead, nullptr);
     for (int i = 0; i < c.count; ++i)
     {
         const auto& n = c.nodes[(size_t) i];
@@ -89,7 +89,7 @@ bool number (const juce::ValueTree& t, const juce::Identifier& id, double& out)
 bool treeToCurve (const juce::ValueTree& t, Curve& c)
 {
     if (! t.isValid() || t.getNumChildren() > kMaxNodes) return false;
-    c = {};
+    c = {}; if (double lead = 0; t.hasProperty ("lead")) { if (! number (t, "lead", lead)) return false; c.lead = (float) lead; }
     for (const auto& n : t)
     {
         double a, b, d; if (! number (n, "t", a) || ! number (n, "c", b) || ! number (n, "b", d)) return false;
@@ -117,7 +117,7 @@ ContourProcessor::ContourProcessor()
     transDiv     = add (std::make_unique<Choice> (juce::ParameterID { "transition_sync", 1 }, "Transition Sync", divisionNames(), 3));
     juce::NormalisableRange<float> m (-61, 12, 0.01f, 2.48f);
     master       = add (floatParam ("master", "Master Volume", m, 0, "dB", 2, -60.5f));
-    lookahead    = add (std::make_unique<Choice> (juce::ParameterID { "lookahead", 1 }, "Lookahead", juce::StringArray { "0 ms", "1 ms", "2 ms", "5 ms", "10 ms" }, 2));
+    lookahead    = add (std::make_unique<Choice> (juce::ParameterID { "lookahead", 1 }, "Lookahead", juce::StringArray { "0 ms", "1 ms", "2 ms", "5 ms", "10 ms" }, 4));
     oversampling = add (std::make_unique<Choice> (juce::ParameterID { "oversampling", 1 }, "Oversampling", juce::StringArray { "Off", juce::String::fromUTF8 ("2\xc3\x97"), juce::String::fromUTF8 ("4\xc3\x97"), juce::String::fromUTF8 ("8\xc3\x97") }, 2));
     keySource    = add (std::make_unique<Choice> (juce::ParameterID { "key_source", 1 }, "Key Source", juce::StringArray { "Internal", "External" }, 0));
     bypass       = add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "bypass", 1 }, "Bypass", false));
@@ -140,7 +140,7 @@ ContourProcessor::ContourProcessor()
                 case ids::hpFreq:     param = floatParam (id, name, logRange (20, 20000), 120, "Hz", 1); break;
                 case ids::lpFreq:     param = floatParam (id, name, logRange (20, 20000), 3500, "Hz", 1); break;
                 case ids::hpSlope:
-                case ids::lpSlope:    param = std::make_unique<Choice> (juce::ParameterID { id, 1 }, name, juce::StringArray { "Off", "12 dB/oct", "24 dB/oct" }, 1); break;
+                case ids::lpSlope:    param = std::make_unique<Choice> (juce::ParameterID { id, 1 }, name, juce::StringArray { "Off", "12 dB/oct", "24 dB/oct" }, 0); break;
                 case ids::hysteresis: param = floatParam (id, name, { 0, 24, 0.1f }, 6, "dB", 1); break;
                 case ids::lockout:    param = floatParam (id, name, { 0, 100, 0.1f }, 12, "ms", 1); break;
                 case ids::release:    param = floatParam (id, name, { 1, 100, 0.1f }, 5, "ms", 1); break;
@@ -150,7 +150,7 @@ ContourProcessor::ContourProcessor()
             group->addChild (std::move (param));
         }
         addParameterGroup (std::move (group));
-        bank.curves[(size_t) s] = studioSnare(); revisions[(size_t) s] = 1;
+        revisions[(size_t) s] = 1;
     }
     publish();
 }
@@ -378,10 +378,11 @@ bool ContourProcessor::pasteSlot (int i)
 }
 void ContourProcessor::resetSlot (int i)
 {
-    beginEdit(); const auto d = studioSnare(); setCurve (i, false, d.gate); setCurve (i, true, d.shelf); setSlotName (i, {});
+    beginEdit(); setCurve (i, false, {}); setCurve (i, true, {}); setSlotName (i, {});
     for (auto* p : scene[(size_t) i]) setParam (*p, p->getDefaultValue());
     endEdit();
 }
+void ContourProcessor::loadStudioSnare (int i) { beginEdit(); const auto d = studioSnare(); setCurve (i, false, d.gate); setCurve (i, true, d.shelf); endEdit(); }
 void ContourProcessor::newBank()
 {
     beginEdit(); for (int i = 0; i < kNumSlots; ++i) resetSlot (i);
@@ -422,7 +423,7 @@ void ContourProcessor::getStateInformation (juce::MemoryBlock& out)
     for (auto* p : std::initializer_list<juce::RangedAudioParameter*> { slot, transMode, transMs, transDiv, master, lookahead, oversampling, keySource, bypass })
         g.setProperty (p->getParameterID(), (double) p->convertFrom0to1 (p->getValue()), nullptr);
     t.appendChild (g, nullptr); t.appendChild (bankToTree(), nullptr);
-    t.appendChild ({ "LAYOUT", { { "advanced", layout.advanced }, { "tab", layout.tab }, { "width", layout.width }, { "grid", layout.grid }, { "snap", layout.snap }, { "zoom", layout.zoomMs } } }, nullptr);
+    t.appendChild ({ "LAYOUT", { { "advanced", layout.advanced }, { "tab", layout.tab }, { "width", layout.width }, { "grid", layout.grid }, { "snap", layout.snap }, { "zoom", layout.zoomMs }, { "scroll", layout.scrollMs }, { "wave", (double) layout.waveDb } } }, nullptr);
     if (auto xml = t.createXml()) copyXmlToBinary (*xml, out);
 }
 void ContourProcessor::setStateInformation (const void* data, int size)
@@ -443,7 +444,7 @@ void ContourProcessor::setStateInformation (const void* data, int size)
     {
         const auto num = [&] (const char* id, double lo, double hi, double def) { double x; return number (l, id, x) ? juce::jlimit (lo, hi, x) : def; };
         layout.advanced = num ("advanced", 0, 1, 0) > 0.5; layout.tab = (int) num ("tab", 0, 1, 0); layout.width = (int) num ("width", 768, 3072, 1152);
-        layout.grid = (int) num ("grid", 0, (double) noteValues().size(), 3); layout.snap = num ("snap", 0, 1, 0) > 0.5; layout.zoomMs = num ("zoom", 10, 2000, 500);
+        layout.grid = (int) num ("grid", 0, (double) noteValues().size(), 3); layout.snap = num ("snap", 0, 1, 0) > 0.5; layout.zoomMs = num ("zoom", 10, 2000, 500); layout.scrollMs = num ("scroll", 0, 2000 - layout.zoomMs, 0); layout.waveDb = (float) num ("wave", 0, 36, 0);
     }
     history.clear(); undoPos = 0; monitorMode = 0;
     snapRequest.fetch_add (1, std::memory_order_release);

@@ -7,7 +7,7 @@ juce::Point<float> EqView::handle (int i) const
 {
     const auto& m = ed.view.mixed;
     if (ed.proc.layout.tab == 0) return { xOf (std::exp (m[sShelfLogHz])), zero - m[sShelfRange] * 0.5f * pxPerDb() };
-    return { xOf (std::exp (m[i == 0 ? sHpLogHz : sLpLogHz])), zero + 3.01f * pxPerDb() };
+    return { xOf (std::exp (m[i == 0 ? sHpLogHz : sLpLogHz])), zero + 3.01f * pxPerDb() * (1 - m[i == 0 ? sHpOff : sLpOff]) };
 }
 int EqView::handleAt (juce::Point<float> p) const
 {
@@ -82,6 +82,7 @@ void EqView::nudge (int h, float oct, float db)
     const bool key = ed.proc.layout.tab == 1; auto& pf = P (key ? h == 0 ? ids::hpFreq : ids::lpFreq : ids::shelfFreq);
     dragHz = juce::jlimit (20.0, (double) maxFrequency (ed.proc.rate()), dragHz * std::pow (2.0, oct)); double hz = dragHz;
     if (key) hz = h == 0 ? std::min (hz, plain (P (ids::lpFreq))) : std::max (hz, plain (P (ids::hpFreq)));
+    if (key) ed.enableKeyEdge (dragSlot, h == 0); // moving a switched-off edge switches it on
     write (pf, hz);
     if (! key) { dragDb = juce::jlimit (-48.0, 0.0, dragDb + db); write (P (ids::shelfRange), dragDb); }
     ed.refresh();
@@ -106,7 +107,7 @@ void EqView::mouseUp (const juce::MouseEvent&)
 void EqView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int h = handleAt (e.position); if (h < 0 || ed.view.morphing) return; if (dragging >= 0) mouseUp (e); dragSlot = ed.view.slot;
-    const bool key = ed.proc.layout.tab == 1; ed.proc.beginEdit(); auto& pf = P (key ? h == 0 ? ids::hpFreq : ids::lpFreq : ids::shelfFreq); pf.setValueNotifyingHost (pf.getDefaultValue());
+    const bool key = ed.proc.layout.tab == 1; ed.proc.beginEdit(); auto& pf = P (key ? h == 0 ? ids::hpFreq : ids::lpFreq : ids::shelfFreq); pf.setValueNotifyingHost (pf.getDefaultValue()); if (key) { auto& sl = P (h == 0 ? ids::hpSlope : ids::lpSlope); sl.setValueNotifyingHost (sl.getDefaultValue()); }
     if (! key) { auto& r = P (ids::shelfRange); r.setValueNotifyingHost (r.getDefaultValue()); } ed.proc.endEdit(); ed.refresh();
 }
 bool EqView::keyPressed (const juce::KeyPress& k)

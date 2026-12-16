@@ -17,12 +17,12 @@ const std::vector<NoteValue>& noteValues(); // 7 straight, 7 dotted, 7 triplet
 struct BankState
 {
     contour::BankCurves curves; std::array<juce::String, contour::kNumSlots> slotNames;
-    juce::String name { "Studio Snare" }; bool dirty = false;
+    juce::String name { "Default" }; bool dirty = false;
 };
 
 struct Layout
 {
-    bool advanced = false; int tab = 0; int width = 1152; int grid = 3; bool snap = false; double zoomMs = 500;
+    bool advanced = false; int tab = 0; int width = 1152; int grid = 3; bool snap = false; double zoomMs = 500, scrollMs = 0; float waveDb = 0;
 };
 
 class ContourProcessor final : public juce::AudioProcessor
@@ -71,7 +71,7 @@ public:
     bool canRedo() const { return undoPos < (int) history.size(); }
     void undo(); void redo();
 
-    void copySlot (int); bool pasteSlot (int); bool hasClipboard() const { return clipboard.isValid(); } void resetSlot (int);
+    void copySlot (int); bool pasteSlot (int); bool hasClipboard() const { return clipboard.isValid(); } void resetSlot (int); void loadStudioSnare (int);
 
     void newBank();
     juce::Result saveBank (const juce::File&);       // Save as / export

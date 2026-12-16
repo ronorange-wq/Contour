@@ -7,6 +7,6 @@
   <choices-outline><line choice="vst3"/><line choice="au"/></choices-outline>
   <choice id="vst3" title="VST3 (Ableton Live)"><pkg-ref id="com.contouraudio.drumgate.vst3"/></choice>
   <choice id="au" title="Audio Unit"><pkg-ref id="com.contouraudio.drumgate.au"/></choice>
-  <pkg-ref id="com.contouraudio.drumgate.vst3" version="1.0.0">vst3.pkg</pkg-ref>
-  <pkg-ref id="com.contouraudio.drumgate.au" version="1.0.0">au.pkg</pkg-ref>
+  <pkg-ref id="com.contouraudio.drumgate.vst3" version="1.1.0">vst3.pkg</pkg-ref>
+  <pkg-ref id="com.contouraudio.drumgate.au" version="1.1.0">au.pkg</pkg-ref>
 </installer-gui-script>

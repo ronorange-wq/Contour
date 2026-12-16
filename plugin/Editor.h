@@ -28,6 +28,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override; void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void clearSelection() { selectedNode = -1; marked.fill (false); } void deleteSelected(); void deleteAll (bool shelf); void selectAll();
     bool keyPressed (const juce::KeyPress&) override; void focusGained (FocusChangeType) override { repaint(); } void focusLost (FocusChangeType) override { repaint(); }
     juce::String getTooltip() override { return {}; }
 
@@ -35,10 +36,14 @@ public:
     float xOf (double ms) const; double msAt (float x) const;
     float nodeY (bool shelf, const contour::Node&) const; double closureAtY (bool shelf, float y) const;
     juce::Point<float> nodePoint (bool shelf, int i) const;
-    bool shelfSelected = false; int selectedNode = -1;
-    static juce::String offsetLabel (int multiple, int gridIndex);
+    bool shelfSelected = false; int selectedNode = -1; std::array<bool, contour::kMaxNodes> marked {};
+    static juce::String offsetLabel (int multiple, int gridIndex, int subdivision = 1);
 private:
-    struct Hit { int node = -1, segment = -1; bool shelf = false; };
+    struct Hit { int node = -1, segment = -1; bool shelf = false, line = false; };
+    enum class Gesture { none, grab, bar, marquee };
+    bool isMarked (int i) const { return i == selectedNode || (i >= 0 && marked[(size_t) i]); }
+    void addPoint (juce::Point<float>, bool shelf, bool bypassSnap); void showMenu (Hit, juce::Point<float>); juce::Rectangle<float> scrollThumb() const;
+    Gesture gesture = Gesture::none; juce::Rectangle<float> marquee;
     Hit hitTestCurves (juce::Point<float>) const;
     void drawGrid (juce::Graphics&); void drawWaveform (juce::Graphics&); void drawCurve (juce::Graphics&, bool shelf); void drawReadout (juce::Graphics&);
     float curveY (bool shelf, double ms) const; contour::Curve current (bool shelf) const; void commit (bool shelf, const contour::Curve&);
@@ -84,7 +89,7 @@ public:
     void paint (juce::Graphics&) override; void resized() override; bool keyPressed (const juce::KeyPress&) override;
 
     void layoutFromState(); void setAdvanced (bool); void setTab (int); void setScale (int width); void refresh (bool force = false);
-    void setZoom (double ms); void setMonitor (contour::Monitor); void toggleFreeze(); void message (const juce::String&, bool warning = true);
+    void setZoom (double ms); void setView (double zoomMs, double scrollMs); void enableKeyEdge (int slot, bool highPass); void setMonitor (contour::Monitor); void toggleFreeze(); void message (const juce::String&, bool warning = true);
     void showBankMenu(); void showGridMenu(); void showDivisionMenu(); void showSlotMenu (int); void showSettings (bool); void showSlopeMenu (bool hp);
     void showChoice (juce::AudioParameterChoice&, juce::Component&); void setChoice (juce::AudioParameterChoice&, int, bool undoable = true);
     void renameSlot (int); juce::RangedAudioParameter& active (ids::SceneParam p) const { return proc.sceneParam (proc.activeSlot(), p); }
@@ -108,9 +113,16 @@ public:
         juce::String getTooltip() override; std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
         float pos() const; void setPos (float); ContourEditor& e; float last = 0;
     } zoom { *this };
+    struct WaveSlider final : juce::Component, juce::SettableTooltipClient // display only: never touches the audio
+    {
+        explicit WaveSlider (ContourEditor& o) : e (o) { setWantsKeyboardFocus (true); setTitle ("Waveform height"); setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
+        void paint (juce::Graphics&) override; void mouseDown (const juce::MouseEvent& ev) override { last = ev.position.y; } void mouseDrag (const juce::MouseEvent&) override; void mouseDoubleClick (const juce::MouseEvent&) override { set (0); }
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override; bool keyPressed (const juce::KeyPress&) override; void focusGained (FocusChangeType) override { repaint(); } void focusLost (FocusChangeType) override { repaint(); }
+        juce::String getTooltip() override; std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override; void set (float db); ContourEditor& e; float last = 0;
+    } wave { *this };
     std::unique_ptr<SettingsPanel> settings; std::unique_ptr<juce::TextEditor> prompt; std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tooltips { this, 600 };
 private:
     void timerCallback() override; void buildControls(); void layoutControls(); void closePrompt();
-    bool applyingLayout = false; friend struct Canvas; juce::String note; bool noteWarning = false; juce::uint32 noteUntil = 0; uint32_t lastDraw = 0;
+    bool applyingLayout = false; friend struct Canvas; juce::String note; bool noteWarning = false; juce::uint32 noteUntil = 0; int lastSlot = -1;
 };

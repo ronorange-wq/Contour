@@ -1,8 +1,10 @@
-# Verification report, 1.0.0, 2026-12-16
+# Verification report, 1.1.0, 2026-12-16
+
+1.1.0 changes: flat start without points, every point deletable, double-click adds on the line too, key filter off and 10 ms lookahead by default, scrolling, waveform height. Sanitizer runs and the pictures comparison below were made on 1.0.0.
 
 Environment: Linux x86-64, JUCE 9.0.7. GCC 13 Release build of the plug-in, plus a clang 18 / libc++ build of the engine and plug-in test programs with address and undefined-behaviour sanitizers. Generated audio only.
 
-**macOS (GitHub runner macos-15, arm64, run 49744833267): the Release build compiled, all three test programs passed, `auval` passed, and the .pkg installed and its VST3 passed the built-binary tests again. Nothing has been tested in Ableton Live or any other DAW.**
+**macOS (GitHub runner macos-15, arm64, first passed in run 49744833267; each release is built the same way): the Release build compiled, all three test programs passed, `auval` passed, and the .pkg installed and its VST3 passed the built-binary tests again. Nothing has been tested in Ableton Live or any other DAW.**
 
 ## Passed (automated, rerun with `ctest`)
 
@@ -24,7 +26,7 @@ Environment: Linux x86-64, JUCE 9.0.7. GCC 13 Release build of the plug-in, plus
 | Editor | All three views, menus opening, typed values, drags, undo per gesture, freeze, zoom, collapse ends monitoring. Opening, switching and zooming views leaves audio bit-identical |
 | Threads | Concurrent edits, telemetry and audio: no data race reported by ThreadSanitizer (it does not model stand-alone fences) |
 
-27 engine tests, 16 plug-in tests, 5 built-binary tests; no failures. The last two plug-in tests (heap use, menus) were added after the sanitizer run.
+29 engine tests, 18 plug-in tests, 6 built-binary tests; no failures. The last two plug-in tests (heap use, menus) were added after the sanitizer run.
 
 CPU on the build machine (two shared cores, stereo, 48 kHz, engine only): Off 0.5 %, 2× 0.9 %, 4× 1.4 %, 8× 2.4 % of real time. Not a Mac figure.
 

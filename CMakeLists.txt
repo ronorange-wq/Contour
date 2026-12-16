@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 # Must precede project(); ignored on other systems.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
-project(Contour VERSION 1.0.0 LANGUAGES C CXX)
+project(Contour VERSION 1.1.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC OBJCXX)
 endif()

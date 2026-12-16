@@ -11,17 +11,23 @@ void operator delete (void* p) noexcept { if (countAllocs && p) ++allocations; s
 void operator delete (void* p, size_t) noexcept { if (countAllocs && p) ++allocations; std::free (p); }
 using namespace contour;
 
+static void useSnare (ContourProcessor&);
 struct Host final : juce::AudioPlayHead
 {
     ContourProcessor p; double fs, bpm = 120; bool playing = false; int num = 4, den = 4; juce::int64 pos = 0; juce::MidiBuffer midi;
-    explicit Host (double rate = 48000, int block = 512, bool withKey = false) : fs (rate)
+    explicit Host (double rate = 48000, int block = 512, bool withKey = false, bool snare = true) : fs (rate)
     {
+        if (snare) useSnare (p);
         if (withKey) { auto l = p.getBusesLayout(); l.inputBuses.getReference (1) = juce::AudioChannelSet::stereo(); CHECK (p.setBusesLayout (l)); }
         p.setPlayHead (this); p.setRateAndBufferSizeDetails (rate, block); p.prepareToPlay (rate, block);
     }
     juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); i.setTimeSignature (TimeSignature { num, den }); i.setIsPlaying (playing); i.setTimeInSamples (pos); return i; }
     juce::AudioBuffer<float> run (const juce::AudioBuffer<float>& b) { auto c = b; p.processBlock (c, midi); pos += b.getNumSamples(); return c; }
 };
+static void useSnare (ContourProcessor& p) // the drawn example the older tests measure against
+{
+    const auto d = studioSnare(); for (int i = 0; i < 8; ++i) { p.setCurve (i, false, d.gate); p.setCurve (i, true, d.shelf); for (auto q : { ids::hpSlope, ids::lpSlope }) { auto& r = p.sceneParam (i, q); r.setValueNotifyingHost (r.convertTo0to1 (1)); } }
+}
 static juce::AudioBuffer<float> constant (int n, float v, int ch = 2) { juce::AudioBuffer<float> b (ch, n); for (int c = 0; c < ch; ++c) juce::FloatVectorOperations::fill (b.getWritePointer (c), v, n); return b; }
 static float snare (juce::int64 i, double fs) // generated snare with hat bleed, two hits per second
 {
@@ -42,7 +48,7 @@ TEST ("Parameters: 105 unique stable IDs, documented defaults, text entry")
 {
     ContourProcessor p; std::set<juce::String> seen; for (auto* q : p.getParameters()) seen.insert (dynamic_cast<juce::AudioProcessorParameterWithID*> (q)->paramID);
     CHECK (seen.size() == 105 && p.getParameters().size() == 105); for (auto id : { "slot", "transition_mode", "transition_ms", "transition_sync", "master", "lookahead", "oversampling", "key_source", "bypass", "s1_threshold", "s8_release" }) CHECK (seen.count (id));
-    CHECK (p.transDiv->getCurrentChoiceName() == "1/8"); CHECK (p.transMode->getCurrentChoiceName() == "Sync"); CHECK (p.lookahead->getCurrentChoiceName() == "2 ms"); CHECK (p.oversampling->getIndex() == 2);
+    CHECK (p.transDiv->getCurrentChoiceName() == "1/8"); CHECK (p.transMode->getCurrentChoiceName() == "Sync"); CHECK (p.lookahead->getCurrentChoiceName() == "10 ms"); CHECK (p.oversampling->getIndex() == 2);
     const auto parse = [] (juce::RangedAudioParameter& q, const char* t) { return (double) q.convertFrom0to1 (q.getValueForText (juce::String::fromUTF8 (t))); };
     NEAR (parse (p.sceneParam (0, ids::shelfFreq), "3.2k"), 3200, 0.5); NEAR (parse (p.sceneParam (0, ids::threshold), "-18 dB"), -18, 0.01); NEAR (parse (p.sceneParam (0, ids::threshold), "18"), -18, 0.01); NEAR (parse (p.sceneParam (0, ids::range), "mute"), -97, 0.01); NEAR (parse (*p.master, "+6"), 6, 0.01); NEAR (parse (*p.transMs, "0"), 0, 0);
     NEAR (parse (p.sceneParam (0, ids::shelfRange), "\xe2\x88\x92" "12.5"), -12.5, 0.01);
@@ -105,10 +111,10 @@ TEST ("State: corrupt, newer or out-of-range data is rejected without touching t
 }
 TEST ("Bank: independent slots, dirty mark, save, load, version check, copy/paste/reset/rename, undo")
 {
-    ContourProcessor p; const auto original = p.bankCopy(); auto c = p.curve (0, false); c.move (2, 150, 0.3); p.beginEdit(); p.setCurve (0, false, c); p.endEdit(); for (int i = 1; i < 8; ++i) CHECK (p.curve (i, false) == original.curves[0].gate); CHECK (p.bankCopy().dirty);
+    ContourProcessor p; useSnare (p); const auto original = p.bankCopy(); auto c = p.curve (0, false); c.move (2, 150, 0.3); p.beginEdit(); p.setCurve (0, false, c); p.endEdit(); for (int i = 1; i < 8; ++i) CHECK (p.curve (i, false) == original.curves[0].gate); CHECK (p.bankCopy().dirty);
     const auto f = juce::File::createTempFile (".contourbank"); CHECK (p.saveBank (f).wasOk()); CHECK (! p.bankCopy().dirty); p.copySlot (0); CHECK (p.pasteSlot (4)); CHECK (p.curve (4, false) == c); p.undo(); CHECK (p.curve (4, false) == original.curves[0].gate); p.redo(); CHECK (p.curve (4, false) == c);
-    p.resetSlot (0); CHECK (p.curve (0, false) == original.curves[0].gate); p.newBank(); CHECK (p.bankCopy().name == "Untitled" && ! p.bankCopy().dirty); CHECK (p.loadBank (f).wasOk()); CHECK (p.curve (0, false) == c); p.undo(); CHECK (p.curve (0, false) == original.curves[0].gate); CHECK (p.bankCopy().name == "Untitled");
-    auto t = p.bankToTree(); t.setProperty ("version", 2, nullptr); CHECK (p.applyBank (t).failed()); t.setProperty ("version", 1, nullptr); t.removeChild (0, nullptr); CHECK (p.applyBank (t).failed()); f.replaceWithText ("not xml"); CHECK (p.loadBank (f).failed()); f.deleteFile();
+    p.resetSlot (0); CHECK (p.curve (0, false).count == 0); p.newBank(); CHECK (p.bankCopy().name == "Untitled" && ! p.bankCopy().dirty); CHECK (p.loadBank (f).wasOk()); CHECK (p.curve (0, false) == c); p.undo(); CHECK (p.curve (0, false).count == 0); CHECK (p.bankCopy().name == "Untitled");
+    auto t = p.bankToTree(); t.setProperty ("version", 3, nullptr); CHECK (p.applyBank (t).failed()); t.setProperty ("version", 1, nullptr); t.removeChild (0, nullptr); CHECK (p.applyBank (t).failed()); f.replaceWithText ("not xml"); CHECK (p.loadBank (f).failed()); f.deleteFile();
 }
 
 //============================================================================== editor
@@ -155,16 +161,39 @@ TEST ("Editor: point editing, bending, deleting, snapping, wheel zoom, one undo 
     const auto q = s.nodePoint (false, 3); drag (s, q, q + juce::Point<float> (60, -30)); auto c = h.p.curve (0, false); NEAR (c.nodes[3].timeMs, 170 + 60 * 500 / 1381.0, 0.5); CHECK (c.nodes[3].closure < 0.4f); CHECK (c.valid()); e.proc.undo(); CHECK (h.p.curve (0, false) == start); CHECK (! h.p.canUndo()); e.proc.redo(); CHECK (h.p.curve (0, false) == c); e.proc.undo(); e.refresh();
     drag (s, q, q + juce::Point<float> (900, 0)); CHECK (h.p.curve (0, false).valid()); e.proc.undo(); e.refresh();
     const juce::Point<float> empty (ScopeView::left + 900, ScopeView::zero + 20); s.mouseDoubleClick (mouse (s, empty, empty, 2)); CHECK (h.p.curve (0, false).count == 7); NEAR (s.nodePoint (false, s.selectedNode).getDistanceFrom (empty), 0, 0.5); const auto n = s.nodePoint (false, s.selectedNode); s.mouseDown (mouse (s, n, n, 1, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier))); CHECK (h.p.curve (0, false) == start);
-    const auto p0 = s.nodePoint (false, 0); s.mouseDown (mouse (s, p0, p0, 1, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier))); CHECK (h.p.curve (0, false).count == 6);
     const juce::Point<float> seg (s.xOf (250), ScopeView::zero + (ScopeView::bottom - ScopeView::zero) * (float) GateAxis::position (-60 * start.closureAt (250))); drag (s, seg, seg + juce::Point<float> (0, -40)); CHECK (h.p.curve (0, false).nodes[3].bend > start.nodes[3].bend); CHECK (h.p.curve (0, false).closureAt (250) < start.closureAt (250)); e.refresh();
-    const juce::Point<float> seg2 (s.xOf (250), ScopeView::zero + (ScopeView::bottom - ScopeView::zero) * (float) GateAxis::position (-60 * h.p.curve (0, false).closureAt (250))); s.mouseDoubleClick (mouse (s, seg2, seg2, 2)); CHECK (h.p.curve (0, false).nodes[3].bend == 0); e.refresh();
+    const juce::Point<float> seg2 (s.xOf (250), ScopeView::zero + (ScopeView::bottom - ScopeView::zero) * (float) GateAxis::position (-60 * h.p.curve (0, false).closureAt (250))); const juce::ModifierKeys alt (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier); s.mouseDown (mouse (s, seg2, seg2, 1, alt)); s.mouseUp (mouse (s, seg2, seg2, 1, alt)); CHECK (h.p.curve (0, false).nodes[3].bend == 0); e.refresh();
     h.p.layout.snap = true; const auto r = s.nodePoint (false, 3); drag (s, r, { s.xOf (240), r.y }); NEAR (h.p.curve (0, false).nodes[3].timeMs, 250, 0.01); const auto before = h.p.curve (0, false); h.p.layout.grid = 5; e.refresh(); CHECK (h.p.curve (0, false) == before);
     juce::MouseWheelDetails w; w.deltaX = 0; w.deltaY = 0.5f; w.isReversed = w.isSmooth = w.isInertial = false; s.mouseWheelMove (mouse (s, r, r), w); CHECK (h.p.layout.zoomMs < 500); NEAR (e.zoom.pos(), 1 - std::log (h.p.layout.zoomMs / 10) / std::log (200.0), 1e-5); CHECK (h.p.curve (0, false) == before); e.setZoom (1); NEAR (h.p.layout.zoomMs, 10, 0); play (h, 0.6); pump (60); shot (e, "05-zoom-10ms"); e.zoom.mouseDoubleClick (mouse (e.zoom, {}, {})); NEAR (h.p.layout.zoomMs, 500, 0);
     h.p.layout.snap = false; e.setAdvanced (true); s.shelfSelected = true; e.refresh(); const auto o = s.nodePoint (true, 1); drag (s, o, o + juce::Point<float> (20, 10)); CHECK (h.p.curve (0, true).nodes[1].timeMs > 25); CHECK (h.p.curve (0, false) == before);
 }
+TEST ("Editor: opens flat with no points, key filter off; double-click on the line adds; Delete and Cmd-A remove everything")
+{
+    Host h (48000, 512, false, false); CHECK (h.p.lookahead->getIndex() == 4); for (int i = 0; i < 8; ++i) { CHECK (h.p.curve (i, false).count == 0 && h.p.curve (i, true).count == 0); CHECK (h.p.sceneSettings (i).hpSlope == 0 && h.p.sceneSettings (i).lpSlope == 0); }
+    auto ed = std::unique_ptr<juce::AudioProcessorEditor> (h.p.createEditor()); auto& e = *dynamic_cast<ContourEditor*> (ed.get()); auto& s = e.scope; play (h, 2.3); pump (80); shot (e, "08-flat-default"); CHECK (e.view.gateDbAt (300) == 0 && e.view.shelfDbAt (300) == 0);
+    const auto dbl = [&] (float x, float y) { const juce::Point<float> p (x, y); s.mouseDown (mouse (s, p, p)); s.mouseUp (mouse (s, p, p)); s.mouseDown (mouse (s, p, p, 2)); s.mouseDoubleClick (mouse (s, p, p, 2)); s.mouseUp (mouse (s, p, p, 2)); e.refresh(); };
+    dbl (600, ScopeView::zero); CHECK (h.p.curve (0, false).count == 1); dbl (900, ScopeView::zero + 150); dbl (1300, ScopeView::bottom - 2); CHECK (h.p.curve (0, false).count == 3); CHECK (s.selectedNode == 2); NEAR (h.p.curve (0, false).closureAt (0), 0, 0);
+    const juce::KeyPress del (juce::KeyPress::deleteKey), all ('a', juce::ModifierKeys::commandModifier, 0); for (int n = 2; n >= 0; --n) { s.clearSelection(); s.selectedNode = 0; CHECK (s.keyPressed (del)); CHECK (h.p.curve (0, false).count == n); } CHECK (s.keyPressed (del)); // consumed with nothing selected
+    for (int i = 0; i < 3; ++i) h.p.undo(); e.refresh(); CHECK (h.p.curve (0, false).count == 3); CHECK (s.keyPressed (all)); CHECK (s.keyPressed (juce::KeyPress (juce::KeyPress::backspaceKey))); CHECK (h.p.curve (0, false).count == 0); h.p.undo(); e.refresh(); CHECK (h.p.curve (0, false).count == 3);
+    drag (s, { 560, 60 }, { 1000, 300 }); CHECK (s.marked[0] && s.marked[1] && ! s.marked[2]); s.keyPressed (del); CHECK (h.p.curve (0, false).count == 1);
+    e.setAdvanced (true); e.setTab (0); dbl (700, ScopeView::zero + 100); CHECK (h.p.curve (0, true).count == 1 && h.p.curve (0, false).count == 1); e.setTab (1); play (h, 0.3); shot (e, "09-key-filter-off");
+    const auto hp = e.eq.handle (0); NEAR (hp.y, EqView::zero, 0.01); drag (e.eq, hp, hp + juce::Point<float> (60, 0)); CHECK (h.p.sceneSettings (0).hpSlope == 1 && h.p.sceneSettings (0).lpSlope == 0); h.p.undo(); e.refresh(); CHECK (h.p.sceneSettings (0).hpSlope == 0); e.lp->setPlain (5000); CHECK (h.p.sceneSettings (0).lpSlope == 1); e.lp->mouseDoubleClick (mouse (*e.lp, {}, {}));
+    juce::MemoryBlock m; h.p.getStateInformation (m); Host k (48000, 512, false, false); k.p.setStateInformation (m.getData(), (int) m.getSize()); CHECK (k.p.curve (0, true) == h.p.curve (0, true)); CHECK (k.p.curve (1, false).count == 0);
+}
+TEST ("Editor: zoomed view scrolls with wheel, ruler and bar; waveform height is display only")
+{
+    Host h; auto ed = std::unique_ptr<juce::AudioProcessorEditor> (h.p.createEditor()); auto& e = *dynamic_cast<ContourEditor*> (ed.get()); auto& s = e.scope; auto& l = h.p.layout; play (h, 0.4); pump (60); const juce::Point<float> mid (781, 200);
+    juce::MouseWheelDetails w; w.deltaX = 0; w.deltaY = 0.6f; w.isReversed = w.isSmooth = w.isInertial = false; const double under = s.msAt (mid.x); s.mouseWheelMove (mouse (s, mid, mid), w); CHECK (l.zoomMs < 300); NEAR (s.msAt (mid.x), under, 0.01); // zooms around the pointer
+    const double a = l.scrollMs; w.deltaX = -0.2f; w.deltaY = 0; s.mouseWheelMove (mouse (s, mid, mid), w); CHECK (l.scrollMs > a); const double b = l.scrollMs; w.deltaX = 0; w.deltaY = 0.2f; s.mouseWheelMove (mouse (s, mid, mid, 1, juce::ModifierKeys::shiftModifier), w); CHECK (l.scrollMs < b); const double z = l.zoomMs;
+    e.setView (100, 120); drag (s, { 800, 20 }, { 662, 20 }); NEAR (l.scrollMs, 130, 0.2); shot (e, "10-scrolled"); const auto q = s.nodePoint (false, 3); drag (s, q, q + juce::Point<float> (138, 0)); NEAR (h.p.curve (0, false).nodes[3].timeMs, 180, 0.2); h.p.undo(); e.refresh();
+    drag (s, { 200, ScopeView::bottom + 46 }, { 4000, ScopeView::bottom + 46 }); NEAR (l.scrollMs, 1900, 0.01); e.setView (500, -50); CHECK (l.scrollMs == 0); CHECK (z > 0);
+    e.wave.set (24); CHECK (l.waveDb == 24); shot (e, "11-waveform-height"); w.deltaX = 0; w.deltaY = 1; e.wave.mouseWheelMove (mouse (e.wave, {}, {}), w); CHECK (l.waveDb == 36); e.wave.mouseDoubleClick (mouse (e.wave, {}, {})); CHECK (l.waveDb == 0);
+    const auto c = h.p.curve (0, false); e.setView (30, 1000); e.wave.set (36); e.createComponentSnapshot (e.getLocalBounds()); CHECK (h.p.curve (0, false) == c);
+    juce::MemoryBlock m; h.p.getStateInformation (m); Host k; k.p.setStateInformation (m.getData(), (int) m.getSize()); NEAR (k.p.layout.scrollMs, 1000, 1e-6); NEAR (k.p.layout.waveDb, 36, 1e-6);
+}
 TEST ("Editor: grid labels project exactly and reduce; every grid and tempo draws")
 {
-    CHECK (ScopeView::offsetLabel (3, 3) == "3/16"); CHECK (ScopeView::offsetLabel (4, 3) == "1/4"); CHECK (ScopeView::offsetLabel (2, 10) == "3/16"); CHECK (ScopeView::offsetLabel (16, 3) == "1"); CHECK (ScopeView::offsetLabel (1, 17) == "1/16 T");
+    CHECK (ScopeView::offsetLabel (3, 3) == "3/16"); CHECK (ScopeView::offsetLabel (4, 3) == "1/4"); CHECK (ScopeView::offsetLabel (2, 10) == "3/16"); CHECK (ScopeView::offsetLabel (16, 3) == "1"); CHECK (ScopeView::offsetLabel (1, 17) == "1/16 T"); CHECK (ScopeView::offsetLabel (5, 3, 4) == "5/64"); CHECK (ScopeView::offsetLabel (4, 3, 4) == "1/16"); CHECK (ScopeView::offsetLabel (1, 17, 2) == "1/32 T");
     Host h; auto ed = std::unique_ptr<juce::AudioProcessorEditor> (h.p.createEditor()); auto& e = *dynamic_cast<ContourEditor*> (ed.get()); NEAR (e.scope.xOf (125), 91 + 1381 * 0.25, 0.01); NEAR (e.scope.xOf (500), 1472, 0.01);
     for (int g = 0; g <= 21; ++g) for (double z : { 10.0, 500.0, 2000.0 }) { h.p.layout.grid = g; h.bpm = 40 + g * 9; h.run (constant (64, 0)); e.setZoom (z); e.createComponentSnapshot (e.getLocalBounds()); } NEAR (e.view.bpm, 229, 1e-9);
 }

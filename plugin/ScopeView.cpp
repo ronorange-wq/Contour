@@ -20,10 +20,10 @@ double GateAxis::position (double db)
 ScopeView::ScopeView (ContourEditor& e) : ed (e)
 {
     setWantsKeyboardFocus (true); setTitle ("Envelope editor");
-    setDescription ("Double-click adds a point. Arrow keys move the selected point, brackets select, Delete removes, Enter types time and level.");
+    setDescription ("Double-click adds a point. Arrow keys move the selected point, brackets select, Command A selects all, Delete removes, Enter types time and level.");
 }
-float ScopeView::xOf (double ms) const { return left + (right - left) * (float) (ms / ed.proc.layout.zoomMs); }
-double ScopeView::msAt (float x) const { return (x - left) / (right - left) * ed.proc.layout.zoomMs; }
+float ScopeView::xOf (double ms) const { return left + (right - left) * (float) ((ms - ed.proc.layout.scrollMs) / ed.proc.layout.zoomMs); }
+double ScopeView::msAt (float x) const { return ed.proc.layout.scrollMs + (x - left) / (right - left) * ed.proc.layout.zoomMs; }
 
 static double gateDbOf (const Scalars& s, double closure) { GateMix m; m.add (1, closure, s[sGateRange], s[sGateMute]); return ampToDb (m.amp()); }
 float ScopeView::nodeY (bool shelf, const Node& n) const
@@ -48,19 +48,19 @@ Curve ScopeView::current (bool shelf) const { const auto& s = ed.view.bank.curve
 juce::Point<float> ScopeView::nodePoint (bool shelf, int i) const { const auto c = current (shelf); return { xOf (c.nodes[(size_t) i].timeMs), nodeY (shelf, c.nodes[(size_t) i]) }; }
 void ScopeView::commit (bool shelf, const Curve& c) { ed.proc.setCurve (ed.view.slot, shelf, c); ed.refresh(); }
 
-juce::String ScopeView::offsetLabel (int k, int gridIndex)
+juce::String ScopeView::offsetLabel (int k, int gridIndex, int sub)
 {
     if (k == 0 || gridIndex <= 0) return "0";
     const auto& n = noteValues()[(size_t) gridIndex - 1];
-    if (n.name.endsWith ("T")) return k == 1 ? n.name : juce::String (k) + theme::times + n.name;
-    const int a = n.num * k, g = std::gcd (a, n.den);
-    return n.den / g == 1 ? juce::String (a / g) : juce::String (a / g) + "/" + juce::String (n.den / g);
+    if (n.name.endsWith ("T")) { const auto unit = "1/" + juce::String (n.den / 3 * sub) + " T"; return k == 1 ? unit : juce::String (k) + theme::times + unit; }
+    const int a = n.num * k, den = n.den * sub, g = std::gcd (a, den);
+    return den / g == 1 ? juce::String (a / g) : juce::String (a / g) + "/" + juce::String (den / g);
 }
 
 void ScopeView::drawGrid (juce::Graphics& g)
 {
     using namespace theme;
-    g.setColour (grid); for (double d : { 0.0, -6.0, -12.0, -24.0, -48.0 }) g.fillRect (left, zero + (bottom - zero) * (float) GateAxis::position (d) - 0.5f, right - left + 40, 1.0f);
+    g.setColour (grid); for (double d : { 0.0, -6.0, -12.0, -24.0, -48.0 }) g.fillRect (left, zero + (bottom - zero) * (float) GateAxis::position (d) - 0.5f, right - left, 1.0f);
     const char* names[] { "0 dB", "6", "12", "24", "48" }; const double dbs[] { 0, -6, -12, -24, -48 };
     for (int i = 0; i < 5; ++i)
     {
@@ -70,50 +70,55 @@ void ScopeView::drawGrid (juce::Graphics& g)
     }
     text_ (g, infinity, { 0, bottom - 20, 64, 28 }, 20, text, juce::Justification::centredRight);
 
-    const int gi = ed.proc.layout.grid; const double visible = ed.proc.layout.zoomMs;
-    double step = 0; bool musical = gi > 0;
-    if (musical) { const auto& n = noteValues()[(size_t) gi - 1]; step = 240000.0 * n.num / (n.den * ed.view.bpm); if (step > visible * 1.0001) musical = false; } // grid wider than the view: plain ms ruler
+    const int gi = ed.proc.layout.grid; const double visible = ed.proc.layout.zoomMs, from = ed.proc.layout.scrollMs, to = from + visible;
+    const auto width = [&] (double ms) { return (right - left) * (float) (ms / visible); };
+    double step = 0; const bool musical = gi > 0; int sub = 1;
+    if (musical) { const auto& n = noteValues()[(size_t) gi - 1]; step = 240000.0 * n.num / (n.den * ed.view.bpm); if (step > visible * 1.0001) while (step > visible / 3) { step /= 2; sub *= 2; } } // zoomed inside one grid step: show finer note values
     if (! musical) for (double s : { 1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 125.0, 250.0, 500.0 }) { step = s; if (visible / s <= 8) break; }
-    int stride = 1; while (xOf (step * stride) - left < 112) stride *= 2;
+    int stride = 1; while (width (step * stride) < 112) stride *= 2;
     const double minor = step / 4;
-    if (xOf (minor) - left > 9)
+    if (width (minor) > 9)
     {
         g.setColour (hairline.withAlpha (0.75f)); const float dash[] { 2.0f, 5.0f };
-        for (int k = 1; k * minor <= visible + 1e-6; ++k) if (k % 4) g.drawDashedLine ({ xOf (k * minor), top + 8, xOf (k * minor), bottom }, dash, 2, 1.0f);
+        for (int k = std::max (1, (int) std::ceil (from / minor)); k * minor <= to + 1e-6; ++k) if (k % 4) g.drawDashedLine ({ xOf (k * minor), top + 8, xOf (k * minor), bottom }, dash, 2, 1.0f);
     }
-    for (int k = 0; k * step <= visible + 1e-6; ++k)
+    for (int k = (int) std::ceil (from / step - 1e-9); k * step <= to + 1e-6; ++k)
     {
         const double ms = k * step; const float x = xOf (ms); const bool labelled = k % stride == 0;
-        if (xOf (step) - left < 5 && ! labelled) continue;
+        if (width (step) < 5 && ! labelled) continue;
         g.setColour (labelled ? hairline.brighter (0.15f) : hairline.withAlpha (0.6f)); g.fillRect (x - 0.5f, labelled ? top - 8 : top, 1.0f, bottom - top + (labelled ? 16.0f : 0.0f));
         if (! labelled) continue;
-        if (musical) text_ (g, offsetLabel (k, gi), { x - 60, 7, 120, 28 }, 20, mint, juce::Justification::centred);
+        if (musical) text_ (g, offsetLabel (k, gi, sub), { x - 60, 7, 120, 28 }, 20, mint, juce::Justification::centred);
         const auto label = juce::String (ms, std::abs (ms - std::round (ms)) < 0.005 ? 0 : ms < 100 ? 2 : 1) + " ms";
         text_ (g, label, juce::Rectangle<float> (x - 66, bottom + 10, 132, 28).translated (k == 0 ? 5.0f : 0, 0), 20, text, juce::Justification::centred);
     }
-    g.setColour (dim); g.fillRect (left, top - 0.5f, right - left, 1.0f); g.fillRect (left - 15, bottom - 0.5f, right - left + 60, 1.0f);
+    g.setColour (dim); g.fillRect (left, top - 0.5f, right - left, 1.0f); g.fillRect (left - 15, bottom - 0.5f, right - left + 15, 1.0f);
+    if (const auto t = scrollThumb(); t.getWidth() < right - left - 1) // scroll bar, 0 to 2000 ms
+    {
+        g.setColour (grid); g.fillRoundedRectangle (left, t.getY(), right - left, t.getHeight(), 3); g.setColour (gesture == Gesture::bar ? mint : dim.withAlpha (0.8f)); g.fillRoundedRectangle (t, 3);
+    }
 }
 
 void ScopeView::drawWaveform (juce::Graphics& g)
 {
     const auto cap = ed.shownCapture; if (cap == nullptr || cap->samples.empty()) return;
     const auto& s = cap->samples; const double perPx = ed.proc.layout.zoomMs * cap->rate / 1000.0 / (right - left);
-    const float mid = 168, amp = 124;
-    const auto y = [&] (float v) { return mid - juce::jlimit (-1.0f, 1.0f, v) * amp; };
+    const float mid = 168, amp = 124 * juce::Decibels::decibelsToGain (ed.proc.layout.waveDb); const double first = ed.proc.layout.scrollMs * cap->rate / 1000.0;
+    const auto y = [&] (float v) { return mid - juce::jlimit (-180.0f, 180.0f, v * amp); };
     g.saveState(); g.reduceClipRegion (juce::Rectangle<float> (left, top, right - left, bottom - top).toNearestInt());
     if (perPx < 2.0) // real sample trace
     {
-        juce::Path p; const int n = std::min ((int) s.size(), (int) ((right - left) * perPx) + 2);
-        for (int i = 0; i < n; ++i) { const juce::Point<float> q (left + (float) (i / perPx), y (s[(size_t) i])); if (i == 0) p.startNewSubPath (q); else p.lineTo (q); }
+        juce::Path p; const int a = (int) first, n = std::min ((int) s.size(), (int) (first + (right - left) * perPx) + 2); const auto xs = [&] (int i) { return left + (float) ((i - first) / perPx); };
+        for (int i = a; i < n; ++i) { const juce::Point<float> q (xs (i), y (s[(size_t) i])); if (i == a) p.startNewSubPath (q); else p.lineTo (q); }
         g.setColour (theme::silver); g.strokePath (p, juce::PathStrokeType (1.2f));
-        if (perPx < 0.12) for (int i = 0; i < n; ++i) g.fillEllipse (left + (float) (i / perPx) - 2.5f, y (s[(size_t) i]) - 2.5f, 5, 5);
+        if (perPx < 0.12) for (int i = a; i < n; ++i) g.fillEllipse (xs (i) - 2.5f, y (s[(size_t) i]) - 2.5f, 5, 5);
     }
     else
     {
         juce::RectangleList<float> r; const float sub = 0.5f; const double per = perPx * sub; float lastLo = 0, lastHi = 0;
         for (int px = 0; px < (int) ((right - left) / sub); ++px)
         {
-            const size_t a = (size_t) (px * per), b = std::min (s.size(), std::max (a + 1, (size_t) ((px + 1) * per))); if (a >= s.size()) break;
+            const size_t a = (size_t) (first + px * per), b = std::min (s.size(), std::max (a + 1, (size_t) (first + (px + 1) * per))); if (a >= s.size()) break;
             const auto mm = std::minmax_element (s.begin() + (long) a, s.begin() + (long) b); float lo = *mm.first, hi = *mm.second;
             const float jlo = px ? std::min (lo, lastHi) : lo, jhi = px ? std::max (hi, lastLo) : hi; lastLo = lo; lastHi = hi; // join neighbouring columns
             const float y0 = y (jhi), y1 = y (jlo); r.addWithoutMerging ({ left + (float) px * sub, y0 - 0.5f, sub, std::max (1.0f, y1 - y0 + 1.0f) });
@@ -138,8 +143,8 @@ void ScopeView::drawCurve (juce::Graphics& g, bool shelf)
     const auto c = current (shelf);
     for (int i = 0; i < c.count; ++i)
     {
-        const auto q = nodePoint (shelf, i); if (q.x > right + 1) break;
-        const bool sel = selected && i == selectedNode, hot = hover.node == i && hover.shelf == shelf; const float r = sel || hot ? 8.0f : 6.5f;
+        const auto q = nodePoint (shelf, i); if (q.x > right + 1) break; if (q.x < left - 1) continue;
+        const bool sel = selected && isMarked (i), hot = hover.node == i && hover.shelf == shelf; const float r = sel || hot ? 8.0f : 6.5f;
         g.setColour (sel ? colour : theme::background); g.fillEllipse (q.x - r, q.y - r, r * 2, r * 2);
         g.setColour (colour); g.drawEllipse (q.x - r, q.y - r, r * 2, r * 2, 2.4f);
     }
@@ -151,7 +156,7 @@ void ScopeView::drawReadout (juce::Graphics& g)
     if (ed.view.morphing) return;
     const bool useHover = hover.node >= 0 && ! editing; const bool shelf = useHover ? hover.shelf : shelfSelected; const int i = useHover ? hover.node : selectedNode;
     const auto c = current (shelf); if (i < 0 || i >= c.count || (shelf && ! ed.proc.layout.advanced)) return;
-    const auto& n = c.nodes[(size_t) i]; const auto q = nodePoint (shelf, i); if (q.x > right + 1) return;
+    const auto& n = c.nodes[(size_t) i]; const auto q = nodePoint (shelf, i); if (q.x > right + 1 || q.x < left - 1) return;
     const auto& s = ed.view.scalars[(size_t) ed.view.slot]; const double db = shelf ? n.closure * s[sShelfRange] : gateDbOf (s, n.closure);
     const double unit = 240000.0 / (16 * ed.view.bpm);
     const auto t = juce::String (n.timeMs, 1) + " ms   " + juce::String (n.timeMs / unit, 2) + theme::times + "1/16   " + dbText (db) + (shelf ? " shelf" : "");
@@ -169,6 +174,9 @@ void ScopeView::paint (juce::Graphics& g)
     drawCurve (g, false);
     if (both && shelfSelected) drawCurve (g, true);
     drawReadout (g);
+    if (! ed.view.morphing && current (shelfSelected && both).count == 0)
+        theme::text_ (g, both ? shelfSelected ? "Double-click to add a point to the high shelf curve" : "Double-click to add a point to the gate curve" : "Double-click to add a point", { left, bottom - 44, right - left, 28 }, 18, (both && shelfSelected ? theme::amber : theme::mint).withAlpha (0.75f), juce::Justification::centred);
+    if (gesture == Gesture::marquee) { g.setColour (theme::text.withAlpha (0.08f)); g.fillRect (marquee); g.setColour (theme::text.withAlpha (0.5f)); g.drawRect (marquee, 1); }
     if (hasKeyboardFocus (false)) { g.setColour (theme::mint.withAlpha (0.35f)); g.drawRect (juce::Rectangle<float> (left - 4, top - 4, right - left + 8, bottom - top + 8), 1); }
 }
 
@@ -179,7 +187,7 @@ ScopeView::Hit ScopeView::hitTestCurves (juce::Point<float> p) const
     for (int k = 0; k < curves; ++k) // selected curve first
     {
         const bool shelf = curves == 1 ? false : (k == 0) == shelfSelected; const auto c = current (shelf);
-        for (int i = 0; i < c.count; ++i) if (const float d = nodePoint (shelf, i).getDistanceFrom (p); d < best && nodePoint (shelf, i).x <= right + 1) { best = d - 1; h = { i, -1, shelf }; }
+        for (int i = 0; i < c.count; ++i) if (const float d = nodePoint (shelf, i).getDistanceFrom (p); d < best && nodePoint (shelf, i).x <= right + 1 && nodePoint (shelf, i).x >= left - 1) { best = d - 1; h = { i, -1, shelf, true }; }
     }
     if (h.node >= 0) return h;
     for (int k = 0; k < curves; ++k)
@@ -188,7 +196,7 @@ ScopeView::Hit ScopeView::hitTestCurves (juce::Point<float> p) const
         for (float dx = -6; dx <= 6; dx += 2)
         {
             const double ms = msAt (p.x + dx); const float y = curveY (shelf, ms);
-            if (ms >= 0 && std::hypot (dx, y - p.y) < 9) { h = { -1, current (shelf).segmentAt (msAt (p.x)), shelf }; if (h.segment >= 0) return h; }
+            if (ms >= 0 && std::hypot (dx, y - p.y) < 9) return { -1, current (shelf).segmentAt (msAt (p.x)), shelf, true };
         }
     }
     return { };
@@ -198,66 +206,116 @@ double ScopeView::snapped (double ms, bool off) const
     const auto& l = ed.proc.layout; if (! l.snap || l.grid == 0 || off) return ms;
     const auto& n = noteValues()[(size_t) l.grid - 1]; const double step = 240000.0 * n.num / (n.den * ed.view.bpm); return std::round (ms / step) * step;
 }
+juce::Rectangle<float> ScopeView::scrollThumb() const
+{
+    const auto& l = ed.proc.layout; const float w = std::max (36.0f, (right - left) * (float) (l.zoomMs / 2000)); const double room = 2000 - l.zoomMs;
+    return { left + (right - left - w) * (float) (room > 0 ? l.scrollMs / room : 0), bottom + 43, w, 6 };
+}
+void ScopeView::deleteSelected()
+{
+    auto c = current (shelfSelected); bool any = false; for (int i = c.count - 1; i >= 0; --i) if (isMarked (i)) any |= c.erase (i);
+    if (! any) return; if (c.count == 0) c.lead = 0; ed.proc.beginEdit(); commit (shelfSelected, c); ed.proc.endEdit(); clearSelection(); hover = {}; repaint();
+}
+void ScopeView::deleteAll (bool shelf) { shelfSelected = shelf; selectAll(); deleteSelected(); }
+void ScopeView::selectAll() { clearSelection(); const int n = current (shelfSelected).count; for (int i = 0; i < n; ++i) marked[(size_t) i] = true; repaint(); }
+void ScopeView::addPoint (juce::Point<float> p, bool shelf, bool bypassSnap)
+{
+    auto c = current (shelf); const int i = c.insert ((float) snapped (std::max (0.0, msAt (p.x)), bypassSnap), (float) closureAtY (shelf, p.y));
+    if (i < 0) { ed.message (c.count >= kMaxNodes ? "64 points is the limit" : "Too close to another point"); return; }
+    ed.proc.beginEdit(); commit (shelf, c); ed.proc.endEdit(); clearSelection(); shelfSelected = shelf; selectedNode = i;
+    drag = { i, -1, shelf, true }; dragCurve = c; pos = nodePoint (shelf, i); last = p; editSlot = ed.view.slot; repaint(); // keep holding to drag the new point
+}
+void ScopeView::showMenu (Hit h, juce::Point<float> p)
+{
+    const bool shelf = h.line ? h.shelf : shelfSelected; juce::PopupMenu m; m.setLookAndFeel (&ed.laf); const auto c = current (shelf);
+    if (h.node >= 0) { m.addItem (1, "Type time and level" + theme::ellipsis); m.addItem (2, "Delete point"); }
+    else { m.addItem (3, "Add point here"); if (h.segment >= 0) m.addItem (4, "Straighten segment"); }
+    m.addSeparator(); m.addItem (5, shelf ? "Delete all high shelf points" : "Delete all gate points", c.count > 0);
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [sp = juce::Component::SafePointer<ScopeView> (this), h, p, shelf, slot = ed.view.slot] (int r)
+    {
+        if (! sp || r == 0 || sp->ed.view.slot != slot || sp->ed.view.morphing) return; auto& s = *sp; s.shelfSelected = shelf;
+        if (r == 1) { s.selectedNode = h.node; s.editNodeText(); } if (r == 2) { s.clearSelection(); s.selectedNode = h.node; s.deleteSelected(); } if (r == 3) { s.addPoint (p, shelf, false); s.drag = {}; }
+        if (r == 4) { auto cur = s.current (shelf); if (h.segment < cur.count) { cur.bendOf (h.segment) = 0; s.ed.proc.beginEdit(); s.commit (shelf, cur); s.ed.proc.endEdit(); } } if (r == 5) s.deleteAll (shelf);
+    });
+}
+
 void ScopeView::mouseMove (const juce::MouseEvent& e)
 {
-    hover = ed.view.morphing ? Hit {} : hitTestCurves (e.position);
-    setMouseCursor (hover.node >= 0 ? juce::MouseCursor::DraggingHandCursor : hover.segment >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor); repaint();
+    const bool plot = e.position.y >= top && e.position.y <= bottom + 12; hover = ed.view.morphing || ! plot ? Hit {} : hitTestCurves (e.position);
+    setMouseCursor (! plot && e.position.x >= left ? juce::MouseCursor::LeftRightResizeCursor : hover.node >= 0 ? juce::MouseCursor::DraggingHandCursor : hover.segment >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor); repaint();
 }
 void ScopeView::mouseExit (const juce::MouseEvent&) { hover = {}; repaint(); }
 void ScopeView::mouseDown (const juce::MouseEvent& e)
 {
-    entry.reset(); drag = {}; editing = false; if (ed.view.morphing) return;
-    drag = hitTestCurves (e.position); last = pos = e.position; editSlot = ed.view.slot;
-    if (drag.node < 0 && drag.segment < 0) { selectedNode = -1; repaint(); return; }
-    shelfSelected = drag.shelf; selectedNode = drag.node; dragCurve = current (drag.shelf);
-    if (drag.node >= 0) pos = nodePoint (drag.shelf, drag.node);
-    if (e.mods.isAltDown() && drag.node >= 0)
+    entry.reset(); drag = {}; editing = false; gesture = Gesture::none; last = pos = e.position;
+    if (e.position.y > bottom + 36) { gesture = Gesture::bar; if (const auto t = scrollThumb(); e.position.x < t.getX() || e.position.x > t.getRight()) ed.setView (ed.proc.layout.zoomMs, ((e.position.x - left) / (right - left)) * 2000 - ed.proc.layout.zoomMs / 2); repaint(); return; }
+    if (e.position.y < top - 2 || e.position.y > bottom + 12) { gesture = Gesture::grab; return; } // rulers drag the view
+    if (ed.view.morphing) return;
+    const auto h = hitTestCurves (e.position); editSlot = ed.view.slot;
+    if (e.mods.isPopupMenu()) { showMenu (h, e.position); return; }
+    if (! h.line) { clearSelection(); gesture = Gesture::marquee; marquee = {}; repaint(); return; }
+    if (h.shelf != shelfSelected || ! (h.node >= 0 && isMarked (h.node))) clearSelection();
+    drag = h; shelfSelected = h.shelf; selectedNode = h.node; dragCurve = current (h.shelf);
+    if (h.node >= 0) pos = nodePoint (h.shelf, h.node);
+    if (e.mods.isAltDown())
     {
-        if (dragCurve.erase (drag.node)) { ed.proc.beginEdit(); commit (drag.shelf, dragCurve); ed.proc.endEdit(); selectedNode = -1; }
-        else ed.message ("Endpoints cannot be deleted");
+        if (h.node >= 0) { clearSelection(); selectedNode = h.node; deleteSelected(); }
+        else if (h.segment >= 0) { dragCurve.bendOf (h.segment) = 0; ed.proc.beginEdit(); commit (h.shelf, dragCurve); ed.proc.endEdit(); }
         drag = {};
     }
-    else if (e.mods.isPopupMenu() && drag.node >= 0) { editNodeText(); drag = {}; }
     repaint();
 }
 void ScopeView::mouseDrag (const juce::MouseEvent& e)
 {
-    if ((drag.node < 0 && drag.segment < 0) || (! editing && e.getDistanceFromDragStart() < 3)) return;
+    const auto& l = ed.proc.layout;
+    if (gesture == Gesture::grab) { ed.setView (l.zoomMs, l.scrollMs - (e.position.x - last.x) / (right - left) * l.zoomMs); last = e.position; return; }
+    if (gesture == Gesture::bar) { const float room = right - left - scrollThumb().getWidth(); if (room > 0) ed.setView (l.zoomMs, l.scrollMs + (e.position.x - last.x) / room * (2000 - l.zoomMs)); last = e.position; return; }
+    if (gesture == Gesture::marquee)
+    {
+        marquee = juce::Rectangle<float> (last, e.position).getIntersection ({ left - 8, top, right - left + 16, bottom - top + 8 }); const auto c = current (shelfSelected);
+        for (int i = 0; i < c.count; ++i) marked[(size_t) i] = marquee.contains (nodePoint (shelfSelected, i)); repaint(); return;
+    }
+    if ((drag.node < 0 && drag.segment < 0) || (! editing && e.position.getDistanceFrom (last) < 3)) return;
     if (editSlot != ed.view.slot || ed.view.morphing) { mouseUp (e); return; } // the host recalled another slot mid-gesture
     if (! editing) { editing = true; ed.proc.beginEdit(); }
     const float fine = e.mods.isShiftDown() ? 0.1f : 1.0f; const auto d = (e.position - last) * fine; last = e.position; pos += d;
     if (drag.node >= 0) dragCurve.move (drag.node, snapped (std::max (0.0, msAt (pos.x)), e.mods.isCommandDown()), closureAtY (drag.shelf, pos.y));
     else
     {
-        auto& a = dragCurve.nodes[(size_t) drag.segment]; const auto& b = dragCurve.nodes[(size_t) drag.segment + 1];
-        const float sign = b.closure > a.closure ? -1.0f : b.closure < a.closure ? 1.0f : 0.0f;
-        a.bend = juce::jlimit (-1.0f, 1.0f, a.bend + sign * d.y / 140.0f);
+        const float a = dragCurve.levelBefore (drag.segment), b = dragCurve.nodes[(size_t) drag.segment].closure; auto& bend = dragCurve.bendOf (drag.segment);
+        bend = juce::jlimit (-1.0f, 1.0f, bend + (b > a ? -1.0f : b < a ? 1.0f : 0.0f) * d.y / 140.0f);
     }
     commit (drag.shelf, dragCurve);
 }
-void ScopeView::mouseUp (const juce::MouseEvent&) { if (editing) { editing = false; ed.proc.endEdit(); } drag = {}; repaint(); }
+void ScopeView::mouseUp (const juce::MouseEvent&) { if (editing) { editing = false; ed.proc.endEdit(); } drag = {}; gesture = Gesture::none; repaint(); }
 void ScopeView::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (ed.view.morphing || e.mods.isAltDown()) return;
+    if (ed.view.morphing || e.mods.isAltDown() || e.mods.isPopupMenu()) return;
+    if (e.position.y < top - 2 || e.position.y > bottom + 12 || e.position.x < left - 12 || e.position.x > right + 12) return;
     if (editing) mouseUp (e);
-    const auto h = hitTestCurves (e.position); if (h.node >= 0) return;
-    if (h.segment >= 0) { auto c = current (h.shelf); c.nodes[(size_t) h.segment].bend = 0; ed.proc.beginEdit(); commit (h.shelf, c); ed.proc.endEdit(); return; }
-    if (e.position.x < left || e.position.x > right || e.position.y < top || e.position.y > bottom) return;
-    auto c = current (shelfSelected); const int i = c.insert ((float) snapped (msAt (e.position.x), e.mods.isCommandDown()), (float) closureAtY (shelfSelected, e.position.y));
-    if (i < 0) { ed.message (c.count >= kMaxNodes ? "64 points is the limit" : "Too close to another point"); return; }
-    ed.proc.beginEdit(); commit (shelfSelected, c); ed.proc.endEdit(); selectedNode = i; repaint();
+    gesture = Gesture::none; const auto h = hitTestCurves (e.position); if (h.node >= 0) return;
+    addPoint ({ juce::jlimit (left, right, e.position.x), e.position.y }, h.line ? h.shelf : shelfSelected, e.mods.isCommandDown()); // on the line or in empty space
 }
-void ScopeView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) { ed.setZoom (ed.proc.layout.zoomMs * std::pow (2.0, (w.isReversed ? 1 : -1) * (double) w.deltaY * 1.6)); }
+void ScopeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const auto& l = ed.proc.layout;
+    if (std::abs (w.deltaX) > std::abs (w.deltaY) || e.mods.isShiftDown()) { const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY; ed.setView (l.zoomMs, l.scrollMs - d * l.zoomMs * 0.8); return; }
+    if (e.mods.isAltDown()) { ed.wave.mouseWheelMove (e, w); return; }
+    const double f = juce::jlimit (0.0, 1.0, (double) (e.position.x - left) / (right - left)), at = l.scrollMs + f * l.zoomMs; // zoom around the pointer
+    const double z = juce::jlimit (10.0, 2000.0, l.zoomMs * std::pow (2.0, (w.isReversed ? 1 : -1) * (double) w.deltaY * 1.6)); ed.setView (z, at - f * z);
+}
 
 bool ScopeView::keyPressed (const juce::KeyPress& k)
 {
-    if (ed.view.morphing) return false;
+    const bool isDelete = k.getKeyCode() == juce::KeyPress::deleteKey || k.getKeyCode() == juce::KeyPress::backspaceKey;
+    if (ed.view.morphing) return isDelete;
+    if (isDelete) { deleteSelected(); return true; } // always consumed, so the host never deletes the device or clip instead
     auto c = current (shelfSelected); const auto ch = k.getTextCharacter();
-    if (ch == ']' || ch == '[') { selectedNode = selectedNode < 0 ? 0 : (selectedNode + (ch == ']' ? 1 : c.count - 1)) % c.count; repaint(); return true; }
-    if (ch == 'c' && ed.proc.layout.advanced) { shelfSelected = ! shelfSelected; selectedNode = 0; repaint(); return true; }
+    if (k.getModifiers().isCommandDown() && (k.getKeyCode() == 'A' || k.getKeyCode() == 'a')) { selectAll(); return true; }
+    if (c.count > 0 && (ch == ']' || ch == '[')) { const int n = selectedNode; clearSelection(); selectedNode = n < 0 ? 0 : (n + (ch == ']' ? 1 : c.count - 1)) % c.count; repaint(); return true; }
+    if (ch == 'c' && ! k.getModifiers().isCommandDown() && ed.proc.layout.advanced) { clearSelection(); shelfSelected = ! shelfSelected; selectedNode = current (shelfSelected).count > 0 ? 0 : -1; repaint(); return true; }
     if (selectedNode < 0 || selectedNode >= c.count) return false;
     if (k == juce::KeyPress::returnKey) { editNodeText(); return true; }
-    if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { if (c.erase (selectedNode)) { ed.proc.beginEdit(); commit (shelfSelected, c); ed.proc.endEdit(); selectedNode = -1; } return true; }
     const double f = k.getModifiers().isShiftDown() ? 0.1 : 1.0; const auto& n = c.nodes[(size_t) selectedNode]; double ms = n.timeMs, cl = n.closure; const int code = k.getKeyCode();
     if (code == juce::KeyPress::leftKey) ms -= f; else if (code == juce::KeyPress::rightKey) ms += f; else if (code == juce::KeyPress::upKey) cl -= 0.01 * f; else if (code == juce::KeyPress::downKey) cl += 0.01 * f; else return false;
     c.move (selectedNode, ms, cl); ed.proc.beginEdit(); commit (shelfSelected, c); ed.proc.endEdit(); return true;

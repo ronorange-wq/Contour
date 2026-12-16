@@ -44,6 +44,7 @@ public:
     std::function<juce::String()> liveText; // e.g. the interpolated value while morphing
     std::function<float (float)> constrain;  // plain value
     std::function<double()> liveNorm;
+    std::function<void()> onEdit; // before a user change, not on reset
     juce::String valueText() const;
     juce::String getTooltip() override { return getTitle() + "  " + valueText() + (hint.isNotEmpty() ? "\n" + hint : juce::String()); }
     void setPlain (float); void openEditor (const juce::String& initial = {});
@@ -60,7 +61,7 @@ protected:
     ContourProcessor& proc;
 private:
     void timerCallback() override { stopTimer(); openEditor(); }
-    void setNorm (float, bool gesture); void finishDrag();
+    void setNorm (float, bool gesture, bool reset = false); void finishDrag();
     Source source; bool horizontal, dragging = false, moved = false; float dragNorm = 0; juce::Point<float> last; juce::RangedAudioParameter* dragParam = nullptr;
     std::unique_ptr<juce::TextEditor> editor;
 };

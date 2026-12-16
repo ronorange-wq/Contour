@@ -69,15 +69,26 @@ TEST ("Curve: Studio Snare nodes, bend law, hold, no overshoot")
     double last = 0;
     for (double ms = 0; ms < 600; ms += 0.37) { const double c = s.gate.closureAt (ms); CHECK (c >= last - 1e-9 && c <= 1); last = c; }
 }
-TEST ("Curve: editing keeps endpoints, order and the 64 node limit")
+TEST ("Curve: editing keeps order and the 64 node limit")
 {
     auto c = studioSnare().gate;
-    CHECK (! c.erase (0)); CHECK (! c.erase (c.count - 1)); CHECK (c.erase (2)); CHECK (c.valid());
-    c.move (1, 9999, 2); CHECK (c.valid()); c.move (0, 50, 0.5); CHECK (c.nodes[0].timeMs == 0); CHECK (c.valid());
+    CHECK (c.erase (2)); CHECK (c.valid()); c.move (1, 9999, 2); CHECK (c.valid());
     c.move (c.count - 1, 1800, 1); NEAR (c.nodes[(size_t) c.count - 1].timeMs, 1800, 0);
     for (int i = 0; i < 100; ++i) c.insert (500.0f + (float) i * 7, 0.5f);
     CHECK (c.count == 64); CHECK (c.valid());
     c.nodes[3].closure = NAN; CHECK (! c.valid());
+}
+
+TEST ("Curve: no points is flat 0 dB; every point can go; a later first point leads in from 0 dB")
+{
+    Curve c; CHECK (c.valid()); CHECK (c.closureAt (0) == 0 && c.closureAt (1e6) == 0); CHECK (c.insert (200, 0.8f) == 0); CHECK (c.valid());
+    CHECK (c.closureAt (0) == 0); NEAR (c.closureAt (100), 0.4, 1e-6); NEAR (c.closureAt (200), 0.8, 1e-6); NEAR (c.closureAt (900), 0.8, 1e-6); CHECK (c.segmentAt (100) == 0 && c.segmentAt (300) == -1); c.bendOf (0) = 1; NEAR (c.closureAt (100), 0.8 / 256, 1e-6);
+    auto s = studioSnare().gate; while (s.count > 0) CHECK (s.erase (s.count / 2)); CHECK (s.valid() && s == Curve {}); c.move (0, -50, 0.5); CHECK (c.nodes[0].timeMs == 0 && c.valid()); CHECK (c.closureAt (0) == 0.5);
+}
+TEST ("Flat scene passes audio untouched, before and after the first hit; drawing the first point does not click")
+{
+    Rig r (48000); r.g.oversampling = 0; for (auto& s : r.curves.curves) s = {}; r.start(); const Buf x = sine (40000, 200, 48000, 0.5f); auto o = r.run ({ x }, {}, 128); const int l = r.e->latency(); double err = 0; for (int i = l; i < 40000; ++i) err = std::max (err, (double) std::abs (o[0][(size_t) i] - x[(size_t) (i - l)])); CHECK (err < 1e-6); CHECK (r.e->numLoggedHits > 0);
+    Rig q (48000); q.g.oversampling = 0; q.g.externalKey = true; for (auto& s : q.curves.curves) s = {}; q.start(); auto p = q.run ({ constant (20000, 1) }, {}, 128, {}, [&] (int at) { if (at == 10240) { q.curves.curves[0].gate.insert (100, 0.5f); q.curves.revision[0] = 2; q.e->publishCurves (q.curves); } }); CHECK (maxStep (p[0], 2000) < 0.05);
 }
 
 // ---------------------------------------------------------------- timing

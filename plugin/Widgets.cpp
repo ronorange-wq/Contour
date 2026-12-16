@@ -47,10 +47,10 @@ void LookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& t, int w, 
 
 ParamControl::ParamControl (ContourProcessor& p, const juce::String& title, Source s, bool h) : proc (p), source (std::move (s)), horizontal (h) { setTitle (title); setWantsKeyboardFocus (true); }
 juce::String ParamControl::valueText() const { return liveText ? liveText() : param().getCurrentValueAsText(); }
-void ParamControl::setNorm (float n, bool gesture)
+void ParamControl::setNorm (float n, bool gesture, bool reset)
 {
     auto& p = dragParam ? *dragParam : param(); n = juce::jlimit (0.0f, 1.0f, n); if (constrain) n = p.convertTo0to1 (constrain (p.convertFrom0to1 (n)));
-    if (gesture) { proc.beginEdit(); p.beginChangeGesture(); } p.setValueNotifyingHost (n); if (gesture) { p.endChangeGesture(); proc.endEdit(); } repaint();
+    if (gesture) { proc.beginEdit(); p.beginChangeGesture(); } if (onEdit && ! reset) onEdit(); p.setValueNotifyingHost (n); if (gesture) { p.endChangeGesture(); proc.endEdit(); } repaint();
 }
 void ParamControl::setPlain (float v) { setNorm (param().convertTo0to1 (v), true); }
 void ParamControl::mouseDown (const juce::MouseEvent& e)
@@ -70,14 +70,14 @@ void ParamControl::mouseUp (const juce::MouseEvent& e)
 {
     const bool click = dragging && ! moved && e.getNumberOfClicks() == 1; finishDrag(); if (click && ! horizontal) startTimer (juce::MouseEvent::getDoubleClickTimeout() + 20);
 }
-void ParamControl::mouseDoubleClick (const juce::MouseEvent&) { stopTimer(); finishDrag(); setNorm (param().getDefaultValue(), true); }
+void ParamControl::mouseDoubleClick (const juce::MouseEvent&) { stopTimer(); finishDrag(); setNorm (param().getDefaultValue(), true, true); }
 void ParamControl::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { if (! dragging && ! w.isInertial) setNorm (norm() + w.deltaY * (e.mods.isShiftDown() ? 0.02f : 0.12f), true); }
 bool ParamControl::keyPressed (const juce::KeyPress& k)
 {
     const int c = k.getKeyCode(); const auto ch = k.getTextCharacter(); const float f = k.getModifiers().isShiftDown() ? 0.002f : 0.02f;
     if (c == juce::KeyPress::upKey || c == juce::KeyPress::rightKey) { setNorm (norm() + f, true); return true; }
     if (c == juce::KeyPress::downKey || c == juce::KeyPress::leftKey) { setNorm (norm() - f, true); return true; }
-    if (c == juce::KeyPress::homeKey) { setNorm (param().getDefaultValue(), true); return true; }
+    if (c == juce::KeyPress::homeKey) { setNorm (param().getDefaultValue(), true, true); return true; }
     if (c == juce::KeyPress::returnKey) { openEditor(); return true; }
     if (! k.getModifiers().isCommandDown() && (ch == '-' || ch == '.')) { openEditor (juce::String::charToString (ch)); return true; }
     return false;

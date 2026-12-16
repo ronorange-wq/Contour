@@ -132,7 +132,8 @@ Control Engine::controlAt (int64_t tau)
             return n + (o - n) * s.fadeLeft / fadeLen;
         };
         const double shelfGain = (double) w[i] * s.cur[sShelfRange] * s.cur[sShelfOn];
-        gate.add (w[i], opened ? eval (ms, false) : 1.0, s.cur[sGateRange], s.cur[sGateMute]);
+        const auto idle = [&s, this] { const double n = s.now.gate.idleClosure(); return s.fadeLeft <= 0 ? n : n + (s.old.gate.idleClosure() - n) * s.fadeLeft / fadeLen; };
+        gate.add (w[i], opened ? eval (ms, false) : idle(), s.cur[sGateRange], s.cur[sGateMute]);
         db += shelfGain * eval (ms, true);
         logHz += (double) w[i] * s.cur[sShelfLogHz];
         if (ramping) { start.add (w[i], eval (0, false), s.cur[sGateRange], s.cur[sGateMute]); db0 += shelfGain * eval (0, true); }

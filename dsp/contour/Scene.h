@@ -23,10 +23,11 @@ struct Curve
 {
     std::array<Node, kMaxNodes> nodes {};
     int count = 0;
+    float lead = 0; // bend of the implicit segment from 0 dB at the hit to a first node placed later
 
     bool operator== (const Curve& o) const
     {
-        return count == o.count && std::equal (nodes.begin(), nodes.begin() + count, o.nodes.begin());
+        return count == o.count && lead == o.lead && std::equal (nodes.begin(), nodes.begin() + count, o.nodes.begin());
     }
     bool operator!= (const Curve& o) const { return ! (*this == o); }
 
@@ -37,8 +38,9 @@ struct Curve
 
     double closureAt (double ms) const
     {
-        if (count <= 0) return 1.0;
-        if (ms <= nodes[0].timeMs) return nodes[0].closure;
+        if (count <= 0) return 0.0; // no points: flat at 0 dB
+        if (ms < nodes[0].timeMs) return nodes[0].closure * warp (std::max (0.0, ms) / nodes[0].timeMs, lead);
+        if (ms == nodes[0].timeMs) return nodes[0].closure;
         if (ms >= nodes[(size_t) count - 1].timeMs) return nodes[(size_t) count - 1].closure;
         int lo = 0, hi = count - 1;
         while (hi - lo > 1) { const int m = (lo + hi) / 2; (nodes[(size_t) m].timeMs <= ms ? lo : hi) = m; }
@@ -47,21 +49,25 @@ struct Curve
         return a.closure + ((double) b.closure - a.closure) * warp (u, a.bend);
     }
 
+    // Segment i ends at node i; segment 0 is the implicit lead-in and exists only when node 0 is after 0 ms.
     int segmentAt (double ms) const
     {
-        for (int i = 0; i + 1 < count; ++i)
-            if (ms >= nodes[(size_t) i].timeMs && ms <= nodes[(size_t) i + 1].timeMs) return i;
+        for (int i = 0; i < count; ++i)
+            if (ms <= nodes[(size_t) i].timeMs) return i > 0 || nodes[0].timeMs > 0 ? i : -1;
         return -1;
     }
+    float& bendOf (int segment) { return segment == 0 ? lead : nodes[(size_t) segment - 1].bend; }
+    float levelBefore (int segment) const { return segment == 0 ? 0.0f : nodes[(size_t) segment - 1].closure; }
+    double idleClosure() const { return count > 0 ? 1.0 : 0.0; } // before the first hit: closed, or open when nothing is drawn
 
     bool valid() const
     {
-        if (count < 2 || count > kMaxNodes || nodes[0].timeMs != 0.0f) return false;
+        if (count < 0 || count > kMaxNodes || ! std::isfinite (lead) || lead < -1 || lead > 1) return false;
         for (int i = 0; i < count; ++i)
         {
             const auto& n = nodes[(size_t) i];
             if (! std::isfinite (n.timeMs) || ! std::isfinite (n.closure) || ! std::isfinite (n.bend)) return false;
-            if (n.closure < 0 || n.closure > 1 || n.bend < -1 || n.bend > 1 || n.timeMs > kMaxCurveMs) return false;
+            if (n.closure < 0 || n.closure > 1 || n.bend < -1 || n.bend > 1 || n.timeMs < 0 || n.timeMs > kMaxCurveMs) return false;
             if (i > 0 && n.timeMs <= nodes[(size_t) i - 1].timeMs) return false;
         }
         return true;
@@ -72,8 +78,8 @@ struct Curve
         if (count >= kMaxNodes) return -1;
         int at = 0;
         while (at < count && nodes[(size_t) at].timeMs < ms) ++at;
-        if (at == 0) return -1;
-        if (ms - nodes[(size_t) at - 1].timeMs < kMinNodeGapMs) return -1;
+        if (! (ms >= 0)) return -1;
+        if (at > 0 && ms - nodes[(size_t) at - 1].timeMs < kMinNodeGapMs) return -1;
         if (at < count && nodes[(size_t) at].timeMs - ms < kMinNodeGapMs) return -1;
         for (int i = count; i > at; --i) nodes[(size_t) i] = nodes[(size_t) i - 1];
         nodes[(size_t) at] = { ms, std::clamp (closure, 0.0f, 1.0f), 0.0f };
@@ -83,7 +89,7 @@ struct Curve
 
     bool erase (int i)
     {
-        if (i <= 0 || i >= count - 1) return false;
+        if (i < 0 || i >= count) return false;
         for (int k = i; k + 1 < count; ++k) nodes[(size_t) k] = nodes[(size_t) k + 1];
         --count;
         return true;
@@ -92,9 +98,8 @@ struct Curve
     void move (int i, double ms, double closure)
     {
         auto& n = nodes[(size_t) i];
-        if (i > 0)
         {
-            const double lo = nodes[(size_t) i - 1].timeMs + kMinNodeGapMs;
+            const double lo = i > 0 ? nodes[(size_t) i - 1].timeMs + kMinNodeGapMs : 0.0;
             const double hi = i + 1 < count ? nodes[(size_t) i + 1].timeMs - kMinNodeGapMs : kMaxCurveMs;
             if (hi >= lo) n.timeMs = (float) std::clamp (ms, lo, hi);
         }

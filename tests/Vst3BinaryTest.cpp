@@ -60,18 +60,26 @@ struct Plugin
         ProcessData d; d.numSamples = block; d.numInputs = 2; d.numOutputs = 1; d.inputs = in; d.outputs = o; d.inputParameterChanges = ch; d.processContext = &pc; d.symbolicSampleSize = kSample32; CHECK (a->process (d) == kResultOk); out.insert (out.end(), ol.begin(), ol.end());
     }
 };
+// Gives every slot a gate curve that is always closed, by editing a saved state like a session file.
+static void closeGates (Plugin& p)
+{
+    Stream st; CHECK (p.c->getState (&st) == kResultOk); uint32 len = 0; std::memcpy (&len, st.d.data() + 4, 4); std::string xml (st.d.data() + 8, len); const std::string from = "<GATE/>", to = "<GATE><NODE t=\"0.0\" c=\"1.0\" b=\"0.0\"/></GATE>"; int n = 0;
+    for (size_t at = 0; (at = xml.find (from, at)) != std::string::npos; at += to.size()) { xml.replace (at, from.size(), to); ++n; } CHECK (n == 8);
+    Stream out; out.d.assign (st.d.begin(), st.d.begin() + 4); const uint32 l = (uint32) xml.size(); out.d.insert (out.d.end(), (const char*) &l, (const char*) &l + 4); out.d.insert (out.d.end(), xml.begin(), xml.end()); out.d.insert (out.d.end(), st.d.begin() + 8 + (long) len, st.d.end()); CHECK (p.c->setState (&out) == kResultOk);
+}
 static double gain (float v) { return 20 * std::log10 (std::abs (v) / 0.01 + 1e-20); }
 static double rangeNorm (double db) { return (db + 97) / 97; }
 // 0.01 stays below the threshold, so the closed gate shows each slot's Range.
 static std::vector<float> render (int block, int32 mode, int offset, bool sync, size_t& eventAt)
 {
-    Plugin p (block, mode); std::vector<float> out; Changes setup; setup.add (paramID ("s2_range"), 0, rangeNorm (-30)); setup.add (paramID ("transition_mode"), 0, sync ? 1 : 0); setup.add (paramID ("transition_ms"), 0, 0); setup.add (paramID ("transition_sync"), 0, 21.0 / 24); p.process (out, 0.01f, &setup);
+    Plugin p (block, mode); closeGates (p); std::vector<float> out; Changes setup; setup.add (paramID ("s2_range"), 0, rangeNorm (-30)); setup.add (paramID ("transition_mode"), 0, sync ? 1 : 0); setup.add (paramID ("transition_ms"), 0, 0); setup.add (paramID ("transition_sync"), 0, 21.0 / 24); p.process (out, 0.01f, &setup);
     while (out.size() < 20000) p.process (out, 0.01f); eventAt = out.size() + (size_t) offset + p.a->getLatencySamples(); Changes ev; ev.add (paramID ("slot"), offset, 1.0 / 7); p.process (out, 0.01f, &ev); while (out.size() < eventAt + 97000) p.process (out, 0.01f); return out;
 }
 TEST ("Built VST3: buses, stereo key, latency 568 samples at 48 kHz, 96 kHz reprepare")
 {
     { Plugin p; CHECK (p.a->getLatencySamples() == 568); } { Plugin p (128, kRealtime, 96000); CHECK (p.a->getLatencySamples() == 1048); }
 }
+TEST ("Built VST3: a new instance is flat and passes audio at unity") { Plugin p; std::vector<float> o; while (o.size() < 4000) p.process (o, 0.01f); NEAR (gain (o[3000]), 0, 0.001); }
 TEST ("Built VST3: 0 ms slot automation lands on its exact sample inside the block")
 {
     for (int offset : { 0, 1, 137, 511 }) { size_t at; const auto o = render (512, kRealtime, offset, false, at); NEAR (gain (o[at - 45]), -60, 0.02); NEAR (gain (o[at + 45]), -30, 0.02); size_t cross = 0; for (size_t i = at - 60; i < at + 60 && ! cross; ++i) if (std::abs (o[i]) > 0.5f * 0.01f * 0.0316f) cross = i; NEAR ((double) cross, (double) at, 1); }
@@ -83,12 +91,12 @@ TEST ("Built VST3: one-bar Sync automation morphs through the eased curve; offli
 }
 TEST ("Built VST3: two slot points in one block are both honoured")
 {
-    Plugin p; std::vector<float> out; Changes s; s.add (paramID ("s2_range"), 0, rangeNorm (-30)); s.add (paramID ("s3_range"), 0, rangeNorm (-12)); s.add (paramID ("transition_mode"), 0, 0); s.add (paramID ("transition_ms"), 0, 0); p.process (out, 0.01f, &s); while (out.size() < 20000) p.process (out, 0.01f);
+    Plugin p; closeGates (p); std::vector<float> out; Changes s; s.add (paramID ("s2_range"), 0, rangeNorm (-30)); s.add (paramID ("s3_range"), 0, rangeNorm (-12)); s.add (paramID ("transition_mode"), 0, 0); s.add (paramID ("transition_ms"), 0, 0); p.process (out, 0.01f, &s); while (out.size() < 20000) p.process (out, 0.01f);
     const size_t at = out.size() + 568; Changes ev; ev.add (paramID ("slot"), 100, 1.0 / 7); ev.add (paramID ("slot"), 300, 2.0 / 7); p.process (out, 0.01f, &ev); for (int i = 0; i < 6; ++i) p.process (out, 0.01f); NEAR (gain (out[at + 40]), -60, 0.02); NEAR (gain (out[at + 200]), -30, 0.02); NEAR (gain (out[at + 400]), -12, 0.02);
 }
 TEST ("Built VST3: state saves and restores in a new instance without a morph")
 {
-    Stream st; { Plugin p; std::vector<float> o; Changes s; s.add (paramID ("s6_range"), 0, rangeNorm (-20)); s.add (paramID ("slot"), 0, 5.0 / 7); s.add (paramID ("transition_mode"), 0, 0); s.add (paramID ("transition_ms"), 0, 0); p.process (o, 0, &s); CHECK (p.c->getState (&st) == kResultOk); CHECK (st.d.size() > 1000); }
+    Stream st; { Plugin p; closeGates (p); std::vector<float> o; Changes s; s.add (paramID ("s6_range"), 0, rangeNorm (-20)); s.add (paramID ("slot"), 0, 5.0 / 7); s.add (paramID ("transition_mode"), 0, 0); s.add (paramID ("transition_ms"), 0, 0); p.process (o, 0, &s); CHECK (p.c->getState (&st) == kResultOk); CHECK (st.d.size() > 1000); }
     Plugin q; st.p = 0; CHECK (q.c->setState (&st) == kResultOk); std::vector<float> o; for (int i = 0; i < 6; ++i) q.process (o, 0.01f); NEAR (gain (o[900]), -20, 0.02); NEAR (gain (o[3000]), -20, 0.02);
 }
 int main (int argc, char** argv)

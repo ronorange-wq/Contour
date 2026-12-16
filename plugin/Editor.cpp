@@ -93,10 +93,19 @@ void ContourEditor::resized()
 void ContourEditor::setScale (int w) { proc.layout.width = juce::jlimit (768, 3072, w); layoutFromState(); }
 void ContourEditor::setAdvanced (bool open)
 {
-    proc.layout.advanced = open; if (! open) { setMonitor (Monitor::off); scope.shelfSelected = false; scope.selectedNode = -1; showSettings (false); } layoutFromState();
+    proc.layout.advanced = open; if (! open) { setMonitor (Monitor::off); scope.shelfSelected = false; scope.clearSelection(); showSettings (false); } layoutFromState();
 }
-void ContourEditor::setTab (int t) { proc.layout.tab = t; scope.shelfSelected = t == 0; scope.selectedNode = -1; layoutControls(); refresh (true); }
-void ContourEditor::setZoom (double ms) { proc.layout.zoomMs = juce::jlimit (10.0, 2000.0, ms); refresh (true); }
+void ContourEditor::setTab (int t) { proc.layout.tab = t; scope.shelfSelected = t == 0; scope.clearSelection(); layoutControls(); refresh (true); }
+void ContourEditor::setZoom (double ms) { setView (ms, proc.layout.scrollMs); }
+void ContourEditor::setView (double ms, double scroll)
+{
+    auto& l = proc.layout; l.zoomMs = juce::jlimit (10.0, 2000.0, ms); l.scrollMs = juce::jlimit (0.0, 2000.0 - l.zoomMs, scroll); refresh (true);
+}
+void ContourEditor::enableKeyEdge (int slot, bool highPass)
+{
+    auto& p = proc.sceneParam (slot, highPass ? ids::hpSlope : ids::lpSlope); if (p.getValue() > 0) return;
+    p.beginChangeGesture(); p.setValueNotifyingHost (p.convertTo0to1 (1)); p.endChangeGesture();
+}
 void ContourEditor::setMonitor (Monitor m) { proc.setMonitor (proc.monitor() == m ? Monitor::off : m); refresh (true); }
 void ContourEditor::toggleFreeze() { frozen = ! frozen; refresh (true); }
 void ContourEditor::message (const juce::String& t, bool warn) { note = t; noteWarning = warn; noteUntil = juce::Time::getMillisecondCounter() + 4000; canvas.repaint(); }
@@ -117,6 +126,7 @@ void ContourEditor::refresh (bool force)
     const float db = v.live ? (float) ampToDb (v.tele.gateAmp) : 0.0f; meterDb = db < meterDb ? db : std::min (db, meterDb + 3.0f); juce::ignoreUnused (previous, force);
     analysis->wantSpectra = proc.layout.advanced; if (! frozen) shownCapture = analysis->capture(); spectra = analysis->spectra();
     if (note.isNotEmpty() && juce::Time::getMillisecondCounter() > noteUntil) note = {};
+    if (lastSlot != v.slot) { lastSlot = v.slot; scope.clearSelection(); }
     const bool settled = ! v.morphing; for (auto* c : std::initializer_list<juce::Component*> { threshold.get(), freq.get(), range.get(), hp.get(), lp.get(), rangeValue.get(), rangeSlider.get() }) c->setInterceptsMouseClicks (settled, settled);
     undoButton->setEnabled (proc.canUndo()); redoButton->setEnabled (proc.canRedo());
     const bool sync = proc.transMode->getIndex() == 1; division->setVisible (sync); transMs->setVisible (! sync);
@@ -131,7 +141,7 @@ void ContourEditor::layoutControls()
     put (*modeMs, 1033, 10, 59, 37); put (*modeSync, 1092, 10, 66, 37); put (*division, 1172, 10, 90, 37); put (*transMs, 1168, 10, 98, 37);
     put (*undoButton, 1298, 10, 42, 38); put (*redoButton, 1352, 10, 42, 38); put (*settingsButton, 1410, 10, 42, 38); put (*power, 1466, 10, 42, 38);
     put (*gateButton, 48, 67, 134, 41); put (*threshold, 341, 69, 102, 37); put (*gridButton, 846, 69, 104, 37); put (*zoomOut, 1043, 71, 30, 34); put (zoom, 1082, 74, 196, 28); put (*zoomIn, 1285, 71, 30, 34); put (*freezeButton, 1344, 69, 156, 37);
-    put (scope, 0, 113, 1536, 388); put (*advancedButton, 640, 503, 256, 35);
+    put (scope, 0, 113, 1536, 388); put (wave, 1484, 150, 48, 300); put (*advancedButton, 640, 503, 256, 35);
     put (*shelfEnable, 28, 552, 78, 41); put (*shelfTab, 106, 552, 220, 41); put (*shelfSolo, 338, 552, 49, 41); put (*keyTab, 414, 552, 228, 41); put (*keySolo, 662, 552, 49, 41);
     put (*freq, 1010, 549, 96, 38); put (*range, 1422, 549, 88, 38); put (*internalKey, 931, 556, 119, 33); put (*externalKey, 1053, 556, 120, 33); put (*hpLabel, 1226, 549, 46, 38); put (*hp, 1263, 549, 92, 38); put (*lpLabel, 1390, 549, 44, 38); put (*lp, 1422, 549, 92, 38);
     put (eq, 0, 605, 1536, 295); put (*masterSlider, 213, 940, 169, 28); put (*rangeSlider, 553, 940, 204, 28); put (*rangeValue, 776, 935, 92, 38); put (*lookaheadButton, 1046, 938, 99, 32); put (*oversamplingButton, 1353, 938, 89, 32); put (*deltaButton, 1476, 938, 34, 32);
@@ -173,8 +183,8 @@ void ContourEditor::showSlopeMenu (bool high)
 }
 void ContourEditor::showSlotMenu (int i)
 {
-    juce::PopupMenu m; m.setLookAndFeel (&laf); m.addItem (1, "Rename" + ellipsis); m.addItem (2, "Copy"); m.addItem (3, "Paste", proc.hasClipboard()); m.addItem (4, "Reset to Studio Snare");
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*slots[i]), [sp = juce::Component::SafePointer<ContourEditor> (this), i] (int r) { if (! sp) return; if (r == 1) sp->renameSlot (i); if (r == 2) sp->proc.copySlot (i); if (r == 3) sp->proc.pasteSlot (i); if (r == 4) sp->proc.resetSlot (i); sp->refresh (true); });
+    juce::PopupMenu m; m.setLookAndFeel (&laf); m.addItem (1, "Rename" + ellipsis); m.addItem (2, "Copy"); m.addItem (3, "Paste", proc.hasClipboard()); m.addSeparator(); m.addItem (5, "Load Studio Snare curves"); m.addItem (4, "Reset slot (flat)");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*slots[i]), [sp = juce::Component::SafePointer<ContourEditor> (this), i] (int r) { if (! sp) return; if (r == 1) sp->renameSlot (i); if (r == 2) sp->proc.copySlot (i); if (r == 3) sp->proc.pasteSlot (i); if (r == 4) sp->proc.resetSlot (i); if (r == 5) sp->proc.loadStudioSnare (i); sp->refresh (true); });
 }
 void ContourEditor::closePrompt() { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ContourEditor> (this)] { if (sp) sp->prompt.reset(); }); }
 void ContourEditor::renameSlot (int i)
@@ -239,12 +249,12 @@ void ContourEditor::buildControls()
     make (settingsButton, "Settings", "Trigger tuning, snapping, display scale", [this] (auto& g, Rect r, bool, bool) { gearIcon (g, r, settings ? mint : text); }, [this] { showSettings (settings == nullptr); });
     make (power, "Power", "Latency-matched bypass", [this] (auto& g, Rect r, bool, bool) { const auto c = proc.bypass->get() ? dim : mint; const auto o = r.getCentre(); juce::Path p; p.addCentredArc (o.x, o.y + 1.5f, 12, 12, 0, 0.6f, juce::MathConstants<float>::twoPi - 0.6f, true); p.startNewSubPath (o.x, o.y - 14); p.lineTo (o.x, o.y - 1); stroke (g, p, c, 2.6f); },
           [this] { proc.bypass->beginChangeGesture(); proc.bypass->setValueNotifyingHost (proc.bypass->get() ? 0.0f : 1.0f); proc.bypass->endChangeGesture(); refresh (true); });
-    make (gateButton, "Gate", "Select the mint gate envelope", [this] (auto& g, Rect r, bool, bool) { const float y = r.getCentreY(); const auto c = scope.shelfSelected ? mint.withAlpha (0.65f) : mint; g.setColour (c); g.fillRoundedRectangle (8, y - 2, 27, 4, 2); g.drawEllipse (33, y - 7.5f, 15, 15, 2.6f); text_ (g, "Gate", r.withTrimmedLeft (68), 22, scope.shelfSelected ? dim : text); }, [this] { scope.shelfSelected = false; scope.selectedNode = -1; refresh (true); });
+    make (gateButton, "Gate", "Select the mint gate envelope", [this] (auto& g, Rect r, bool, bool) { const float y = r.getCentreY(); const auto c = scope.shelfSelected ? mint.withAlpha (0.65f) : mint; g.setColour (c); g.fillRoundedRectangle (8, y - 2, 27, 4, 2); g.drawEllipse (33, y - 7.5f, 15, 15, 2.6f); text_ (g, "Gate", r.withTrimmedLeft (68), 22, scope.shelfSelected ? dim : text); }, [this] { scope.shelfSelected = false; scope.clearSelection(); refresh (true); });
     make (gridButton, "Grid", "Grid spacing and snapping", [this] (auto& g, Rect r, bool, bool) { const auto t = proc.layout.grid == 0 ? juce::String ("Off") : noteValues()[(size_t) proc.layout.grid - 1].name; text_ (g, t, r.withTrimmedLeft (13), t.length() > 5 ? 18.0f : 20.0f, mint); chevron (g, { r.getRight() - 24.0f + (t.length() > 5 ? 14.0f : 0.0f), r.getCentreY() + 1 }, 13, false, text); }, [this] { showGridMenu(); });
     const auto plus = [] (juce::Graphics& g, Rect r, bool cross) { juce::Path p; const auto o = r.getCentre(); p.startNewSubPath (o.x - 8, o.y); p.lineTo (o.x + 8, o.y); if (cross) { p.startNewSubPath (o.x, o.y - 8); p.lineTo (o.x, o.y + 8); } stroke (g, p, text, 2); };
     make (zoomOut, "Zoom out", "Show more time", [plus] (auto& g, Rect r, bool, bool) { plus (g, r, false); }, [this] { setZoom (proc.layout.zoomMs * 1.25); });
     make (zoomIn, "Zoom in", "Show less time", [plus] (auto& g, Rect r, bool, bool) { plus (g, r, true); }, [this] { setZoom (proc.layout.zoomMs / 1.25); });
-    canvas.addAndMakeVisible (zoom);
+    canvas.addAndMakeVisible (zoom); canvas.addAndMakeVisible (wave);
     make (freezeButton, "Freeze", "Hold the input waveform. Audio, editing and morphing continue", [this] (auto& g, Rect r, bool o, bool) { g.setColour (frozen ? mint.withAlpha (0.22f) : o ? field.brighter (0.08f) : field); g.fillRoundedRectangle (r, 8); if (frozen) { g.setColour (mint); g.drawRoundedRectangle (r.reduced (1), 8, 1.4f); } snowflake (g, { 37, r.getCentreY() }, frozen ? mint : text); text_ (g, "Freeze", r.withTrimmedLeft (68), 20, frozen ? mint : text); }, [this] { toggleFreeze(); });
     make (advancedButton, "Advanced", "", [this] (auto& g, Rect r, bool o, bool) { text_ (g, "Advanced", r.withTrimmedLeft (60), 20, o ? juce::Colours::white : text); chevron (g, { r.getX() + 185, r.getCentreY() + 1 }, 15, proc.layout.advanced, text); }, [this] { setAdvanced (! proc.layout.advanced); });
 
@@ -260,7 +270,7 @@ void ContourEditor::buildControls()
     make (externalKey, "External key", "Detect hits on the sidechain input", [this, segment] (auto& g, Rect r, bool, bool) { segment (g, r, "External", proc.keySource->getIndex() == 1, lavender, 19.5f); }, [this] { setChoice (*proc.keySource, 1, false); });
     make (hpLabel, "Key high-pass slope", "High-pass: bypass, 12 or 24 dB per octave", [this] (auto& g, Rect r, bool o, bool) { text_ (g, "HP", r.withTrimmedLeft (7), 19.5f, view.mixed[sHpOff] > 0.5f ? dim : o ? lavender : text); }, [this] { showSlopeMenu (true); });
     make (lpLabel, "Key low-pass slope", "Low-pass: bypass, 12 or 24 dB per octave", [this] (auto& g, Rect r, bool o, bool) { text_ (g, "LP", r.withTrimmedLeft (7), 19.5f, view.mixed[sLpOff] > 0.5f ? dim : o ? lavender : text); }, [this] { showSlopeMenu (false); });
-    const auto mintDrop = [] (juce::Graphics& g, Rect r, bool o, const juce::String& t) { g.setColour (o ? mint.brighter (0.1f) : mint); g.fillRoundedRectangle (r, 7); text_ (g, t, r.withTrimmedLeft (10).withTrimmedRight (30), 19, background, Justification::centred); chevron (g, { r.getRight() - 18, r.getCentreY() + 1 }, 12, false, background); };
+    const auto mintDrop = [] (juce::Graphics& g, Rect r, bool o, const juce::String& t) { g.setColour (o ? mint.brighter (0.1f) : mint); g.fillRoundedRectangle (r, 7); text_ (g, t, r.withTrimmedLeft (6).withTrimmedRight (30), t.length() > 4 ? 17.5f : 19.0f, background, Justification::centred); chevron (g, { r.getRight() - 18, r.getCentreY() + 1 }, 12, false, background); };
     make (lookaheadButton, "Lookahead", "How early the gate opens. Latency stays constant", [this, mintDrop] (auto& g, Rect r, bool o, bool) { mintDrop (g, r, o, proc.lookahead->getCurrentChoiceName()); }, [this] { showChoice (*proc.lookahead, *lookaheadButton); });
     make (oversamplingButton, "Oversampling", "Oversampling of the shelf and gate. Latency stays constant", [this, mintDrop] (auto& g, Rect r, bool o, bool) { mintDrop (g, r, o, proc.oversampling->getCurrentChoiceName()); }, [this] { showChoice (*proc.oversampling, *oversamplingButton); });
     make (deltaButton, "Delta", "Listen to what the shelf removes", [this] (auto& g, Rect r, bool, bool) { const bool on = proc.monitor() == Monitor::delta; g.setColour (on ? amber : panel); g.fillRoundedRectangle (r.reduced (0.8f), 7); g.setColour (amber); g.drawRoundedRectangle (r.reduced (0.8f), 7, 1.5f); text_ (g, delta, r, 19, on ? background : amber, Justification::centred); }, [this] { setMonitor (Monitor::delta); });
@@ -274,6 +284,7 @@ void ContourEditor::buildControls()
     const auto top = [this] { return maxFrequency (proc.rate()); };
     freq->constrain = [top] (float v) { return std::min (v, top()); };
     hp->constrain = [this] (float v) { auto& o = active (ids::lpFreq); return std::min (v, o.convertFrom0to1 (o.getValue())); }; lp->constrain = [this, top] (float v) { auto& o = active (ids::hpFreq); return juce::jmax (std::min (v, top()), o.convertFrom0to1 (o.getValue())); };
+    hp->onEdit = [this] { enableKeyEdge (proc.activeSlot(), true); }; lp->onEdit = [this] { enableKeyEdge (proc.activeSlot(), false); };
     transMs = std::make_unique<ValueField> (proc, "Transition length", [this]() -> juce::RangedAudioParameter& { return *proc.transMs; }, true, 18.5f); transMs->hint = "0 ms switches immediately. Click to type"; canvas.addAndMakeVisible (*transMs);
     masterSlider = std::make_unique<ParamSlider> (proc, "Master Volume", [this]() -> juce::RangedAudioParameter& { return *proc.master; }); canvas.addAndMakeVisible (*masterSlider);
     rangeSlider = std::make_unique<ParamSlider> (proc, "Gate range", [this]() -> juce::RangedAudioParameter& { return active (ids::range); }); rangeSlider->liveNorm = [this] { auto& q = active (ids::range); return (double) (view.morphing ? q.convertTo0to1 (view.mixed[sGateRange]) : q.getValue()); }; canvas.addAndMakeVisible (*rangeSlider);
@@ -284,12 +295,32 @@ float ContourEditor::ZoomSlider::pos() const { return 1.0f - (float) (std::log (
 void ContourEditor::ZoomSlider::setPos (float p) { e.setZoom (10 * std::pow (200.0, 1.0 - juce::jlimit (0.0f, 1.0f, p))); }
 void ContourEditor::ZoomSlider::paint (juce::Graphics& g) { drawSlider (g, getLocalBounds().toFloat(), pos()); if (hasKeyboardFocus (false)) focusRing (g, *this); }
 void ContourEditor::ZoomSlider::mouseDrag (const juce::MouseEvent& ev) { setPos (pos() + (ev.position.x - last) / 180 * (ev.mods.isShiftDown() ? 0.1f : 1.0f)); last = ev.position.x; }
-void ContourEditor::ZoomSlider::mouseDoubleClick (const juce::MouseEvent&) { e.setZoom (500); }
+void ContourEditor::ZoomSlider::mouseDoubleClick (const juce::MouseEvent&) { e.setView (500, 0); }
 bool ContourEditor::ZoomSlider::keyPressed (const juce::KeyPress& k) { const float s = k.getModifiers().isShiftDown() ? 0.005f : 0.04f; if (k.getKeyCode() == juce::KeyPress::rightKey) setPos (pos() + s); else if (k.getKeyCode() == juce::KeyPress::leftKey) setPos (pos() - s); else return false; return true; }
-juce::String ContourEditor::ZoomSlider::getTooltip() { return "Visible time " + juce::String (e.proc.layout.zoomMs, e.proc.layout.zoomMs < 100 ? 1 : 0) + " ms\nMouse wheel over the scope also zooms, double-click to reset"; }
+juce::String ContourEditor::ZoomSlider::getTooltip() { return "Visible time " + juce::String (e.proc.layout.zoomMs, e.proc.layout.zoomMs < 100 ? 1 : 0) + " ms\nMouse wheel over the scope zooms, Shift-wheel scrolls. Double-click to reset"; }
 std::unique_ptr<juce::AccessibilityHandler> ContourEditor::ZoomSlider::createAccessibilityHandler()
 {
     struct V final : juce::AccessibilityValueInterface { explicit V (ZoomSlider& o) : z (o) {} bool isReadOnly() const override { return false; } double getCurrentValue() const override { return z.pos(); } juce::String getCurrentValueAsString() const override { return juce::String (z.e.proc.layout.zoomMs, 1) + " ms visible"; } void setValue (double v) override { z.setPos ((float) v); } void setValueAsString (const juce::String& s) override { z.e.setZoom (s.getDoubleValue()); } AccessibleValueRange getRange() const override { return { { 0.0, 1.0 }, 0.01 }; } ZoomSlider& z; };
+    return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::slider, juce::AccessibilityActions(), juce::AccessibilityHandler::Interfaces { std::make_unique<V> (*this) });
+}
+
+//============================================================================== waveform height
+void ContourEditor::WaveSlider::set (float db) { e.proc.layout.waveDb = juce::jlimit (0.0f, 36.0f, db); e.refresh (true); }
+void ContourEditor::WaveSlider::paint (juce::Graphics& g)
+{
+    const float db = e.proc.layout.waveDb, x = 24, y0 = 34, y1 = 256, y = y1 - (y1 - y0) * db / 36;
+    text_ (g, "+" + juce::String (juce::roundToInt (db)), { 0, 2, 48, 22 }, 15.5f, db > 0 ? text : dim, Justification::centred);
+    g.setColour (juce::Colour (0xff4a5154)); g.fillRoundedRectangle (x - 2.5f, y0 - 6, 5, y1 - y0 + 12, 2.5f); g.setColour (silver.withAlpha (0.8f)); g.fillRoundedRectangle (x - 2.5f, y, 5, y1 - y + 6, 2.5f);
+    g.setColour (background); g.fillEllipse (x - 7, y - 7, 14, 14); g.setColour (silver); g.drawEllipse (x - 7, y - 7, 14, 14, 2.2f);
+    const float h[] { 5, 12, 20, 12, 5 }; g.setColour (dim); for (int i = 0; i < 5; ++i) g.fillRoundedRectangle (x - 11 + (float) i * 5, 283 - h[i] / 2, 2.2f, h[i], 1.1f); if (hasKeyboardFocus (false)) focusRing (g, *this);
+}
+void ContourEditor::WaveSlider::mouseDrag (const juce::MouseEvent& ev) { set (e.proc.layout.waveDb - (ev.position.y - last) * 36 / 222 * (ev.mods.isShiftDown() ? 0.1f : 1.0f)); last = ev.position.y; }
+void ContourEditor::WaveSlider::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) { set (e.proc.layout.waveDb + (w.isReversed ? -1.0f : 1.0f) * w.deltaY * 18); }
+bool ContourEditor::WaveSlider::keyPressed (const juce::KeyPress& k) { const int c = k.getKeyCode(); if (c == juce::KeyPress::upKey) set (e.proc.layout.waveDb + 1); else if (c == juce::KeyPress::downKey) set (e.proc.layout.waveDb - 1); else return false; return true; }
+juce::String ContourEditor::WaveSlider::getTooltip() { return "Waveform height +" + juce::String (e.proc.layout.waveDb, 1) + " dB\nDisplay only, the sound does not change. Double-click to reset"; }
+std::unique_ptr<juce::AccessibilityHandler> ContourEditor::WaveSlider::createAccessibilityHandler()
+{
+    struct V final : juce::AccessibilityValueInterface { explicit V (WaveSlider& o) : s (o) {} bool isReadOnly() const override { return false; } double getCurrentValue() const override { return s.e.proc.layout.waveDb; } juce::String getCurrentValueAsString() const override { return juce::String (s.e.proc.layout.waveDb, 1) + " dB"; } void setValue (double v) override { s.set ((float) v); } void setValueAsString (const juce::String& t) override { s.set (t.getFloatValue()); } AccessibleValueRange getRange() const override { return { { 0.0, 36.0 }, 1.0 }; } WaveSlider& s; };
     return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::slider, juce::AccessibilityActions(), juce::AccessibilityHandler::Interfaces { std::make_unique<V> (*this) });
 }
 

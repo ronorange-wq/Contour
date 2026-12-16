@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes the standard macOS installer. usage: make-pkg.sh <artefacts/Release dir> <output.pkg>
 set -euo pipefail
-REL="$1"; OUT="$2"; VERSION=1.0.0
+REL="$1"; OUT="$2"; VERSION=1.1.0
 WORK="$(mktemp -d)"; mkdir -p "$(dirname "$OUT")"
 make_component() { # name, bundle, install folder
   local root="$WORK/root-$1"; mkdir -p "$root"

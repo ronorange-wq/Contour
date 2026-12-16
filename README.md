@@ -1,4 +1,4 @@
-# Contour • Drum Gate 1.0.0
+# Contour • Drum Gate 1.1.0
 
 Triggered drum gate with two drawn one-shot envelopes: mint shapes broadband gain, orange shapes the cut of one dynamic high shelf. Eight scenes per bank, with sample-clocked morphing. VST3 first, Audio Unit second, Apple Silicon (arm64), macOS 12 or later.
 
@@ -39,23 +39,26 @@ No Mac toolchain at hand: push the folder to a GitHub repository of your own; `.
 
 | Action | How |
 |---|---|
-| Add a point / delete / reset a bend | Double-click empty space / Option-click a point / double-click a segment |
-| Bend | Drag a segment up or down |
+| Add a point | Double-click anywhere in the plot, also on the line. Keep holding to drag it |
+| Delete points | Select and press Delete. Cmd-A selects all; drag a box to select several; Option-click or right-click also delete |
+| Bend / straighten | Drag a segment up or down / Option-click it |
+| Zoom | Mouse wheel over the scope, the slider, or − and + |
+| Scroll a zoomed view | Shift and the wheel, sideways scroll, drag the time ruler, or the bar under it |
+| Waveform height | The vertical slider on the right (0 to +36 dB), or Option and the wheel. Display only |
 | Fine adjustment | Hold Shift. Cmd bypasses snap |
-| Type a value | Click a number, or right-click any control. Enter or right-click on a point: `170, -24` |
+| Type a value | Click a number. On a point: Enter, or right-click: `170, -24` |
 | Reset a control | Double-click it |
 | Choose a curve | Click it, or Gate / Dynamic High Shelf |
 | Shelf on/off | The shelf icon inside its tab |
-| Key filter slope or bypass | Click HP or LP |
-| Slot menu | Right-click a slot. Keys 1–8 recall |
-| Zoom | Mouse wheel over the scope, or the slider |
-| Scope keyboard | `[` `]` select points, arrows move, Delete removes, `c` swaps curves |
+| Key filter | Off by default. Dragging HP or LP switches that edge on; click HP or LP for slope or bypass |
+| Slot menu | Right-click a slot: rename, copy, paste, flat reset, Studio Snare curves. Keys 1–8 recall |
 
 ## Design notes
 
 - **Latency** is constant: 10 ms (maximum lookahead) + 88 samples (oversampling filters). That is 568 samples at 48 kHz, in every mode and in bypass. Lookahead 0 does not mean zero latency.
 - **Automation timing.** Slot recalls in VST3 use the host's sample offset; several recalls inside one block are honoured. JUCE drops those offsets, so `cmake/PatchJuceVst3.cmake` adds one call to its wrapper. In AU, and for recalls made by clicking, the recall starts at the next block. Other parameters are read once per block and smoothed over 10–20 ms. A recall at input sample *n* affects the audio that entered at *n*, so it stays aligned after delay compensation.
 - **Scene parameters are 96 host parameters** (`s1_threshold` … `s8_release`), so automation always addresses a specific slot and never depends on which is active. Curves live in the plug-in state.
+- **No points** means flat: the gate is open, also before the first hit. With points, the gate starts closed. A first point placed after 0 ms is approached from 0 dB at the hit; after the last point the level holds.
 - **Morph.** One sample counter drives fixed weights for eight snapshots. Each slot's curve is evaluated at the same elapsed time, then mixed in dB; frequency mixes logarithmically. Mute mixes in linear amplitude. The editor draws with the same functions and the weights the audio thread last used.
 - **Zero lookahead** opens on the crossing sample, which is a step by design. Use 1 ms or more for a ramp.
 - **Detector.** A 12.5 ms peak hold bridges low-frequency cycles, followed by an adjustable release.
