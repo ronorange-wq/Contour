@@ -1,0 +1,18 @@
+name: Deliver installer to a draft
+on:
+  push:
+    branches: [deliver-installer]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download 49744833267 -n Contour-Drum-Gate-installer
+      - run: sha256sum Contour-Drum-Gate-1.0.0.pkg
+      - run: gh release create installer-draft Contour-Drum-Gate-1.0.0.pkg --draft --title "Contour Drum Gate 1.0.0" --notes "Draft, not published."
