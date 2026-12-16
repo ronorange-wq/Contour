@@ -96,7 +96,11 @@ TEST ("State: corrupt, newer or out-of-range data is rejected without touching t
 {
     Host h; set (*h.p.master, -7); juce::MemoryBlock good; h.p.getStateInformation (good); const auto text = juce::AudioProcessor::getXmlFromBinary (good.getData(), (int) good.getSize())->toString(); set (*h.p.master, -3);
     const auto attempt = [&] (const juce::String& s) { juce::MemoryBlock m; if (auto x = juce::parseXML (s)) juce::AudioProcessor::copyXmlToBinary (*x, m); else m.append ("garbage", 7); h.p.setStateInformation (m.getData(), (int) m.getSize()); NEAR (h.p.master->get(), -3, 0.02); };
-    attempt (""); attempt ("<X/>"); attempt (text.replace ("<CONTOUR_STATE version=\"1\"", "<CONTOUR_STATE version=\"9\"")); attempt (text.replace ("master=\"", "master=\"9")); attempt (text.replaceFirstOccurrenceOf ("threshold=\"-24", "threshold=\"nan")); attempt (text.replace ("t=\"140.0\"", "t=\"10.0\"")); attempt (text.replaceFirstOccurrenceOf ("<SLOT", "<SLOPE"));
+    // Corrupt by attribute, not by matching printed numbers: the last float digit differs between CPUs.
+    const auto corrupt = [&] (auto&& edit) { auto x = juce::parseXML (text); edit (*x); const auto t = x->toString(); CHECK (t != text); attempt (t); };
+    const auto slot = [] (juce::XmlElement& x) { return x.getChildByName ("CONTOUR_BANK")->getChildByName ("SLOT"); };
+    attempt (text.substring (0, text.length() / 2)); attempt (""); attempt ("<X/>"); corrupt ([] (auto& x) { x.setAttribute ("version", 9); }); corrupt ([] (auto& x) { x.getChildByName ("GLOBALS")->setAttribute ("master", "9-7.0"); }); corrupt ([] (auto& x) { x.getChildByName ("GLOBALS")->setAttribute ("master", 99); });
+    corrupt ([&] (auto& x) { slot (x)->setAttribute ("threshold", "nan"); }); corrupt ([&] (auto& x) { slot (x)->setAttribute ("threshold", 5); }); corrupt ([&] (auto& x) { slot (x)->removeAttribute ("range"); }); corrupt ([&] (auto& x) { slot (x)->getChildByName ("GATE")->getChildElement (2)->setAttribute ("t", 10.0); }); corrupt ([&] (auto& x) { slot (x)->setTagName ("SLOPE"); });
     h.p.setStateInformation (good.getData(), (int) good.getSize() / 2); NEAR (h.p.master->get(), -3, 0.02); h.p.setStateInformation (good.getData(), (int) good.getSize()); NEAR (h.p.master->get(), -7, 0.02);
 }
 TEST ("Bank: independent slots, dirty mark, save, load, version check, copy/paste/reset/rename, undo")
