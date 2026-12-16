@@ -13,6 +13,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - run: gh run download 49744833267 -n Contour-Drum-Gate-installer
-      - run: sha256sum Contour-Drum-Gate-1.0.0.pkg
-      - run: gh release create installer-draft Contour-Drum-Gate-1.0.0.pkg --draft --title "Contour Drum Gate 1.0.0" --notes "Draft, not published."
+      - run: gh run download 49753198557 -n Contour-Drum-Gate-installer
+      - run: sha256sum Contour-Drum-Gate-1.1.0.pkg
+      - run: gh release create installer-draft-1.1.0 Contour-Drum-Gate-1.1.0.pkg --draft --title "Contour Drum Gate 1.1.0" --notes "Draft, not published."
